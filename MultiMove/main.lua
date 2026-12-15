@@ -1,4 +1,4 @@
--- MultiMove 1.0.4 UI diagnostic
+-- MultiMove 1.0.5
 --   Q            select / unselect the item you are looking at
 --   Shift+Q      the same for the item behind a wall
 --   Right click  clear the selection
@@ -766,54 +766,4 @@ DCT.every(150, function()
     DCT.log("hint error: %s", tostring(err))
   end
 end)
--- Temporary UI diagnostic: press F10 while the native hover card is visible.
--- This reports active widget classes and visible text so native hover integration
--- can target the actual game widget instead of guessing from screen coordinates.
-local function dump_hover_ui()
-  DCT.log("MultiMove UI diagnostic: begin")
-  local function visible(o)
-    local ok, v = pcall(function() return o:IsVisible() end)
-    return not ok or v == true
-  end
-  local widgets_ok, widgets = pcall(function() return DCT.find_all("UserWidget") end)
-  if widgets_ok then
-    local n = 0
-    for _, w in ipairs(widgets or {}) do
-      if valid(w) and visible(w) and n < 150 then
-        n = n + 1
-        local name, cls, root = "?", "?", "?"
-        pcall(function() name = w:GetFullName() end)
-        pcall(function() cls = w:GetClass():GetFullName() end)
-        pcall(function() root = w.WidgetTree.RootWidget:GetClass():GetFullName() end)
-        DCT.log("UI widget: %s | %s | root=%s", name, cls, root)
-      end
-    end
-    DCT.log("UI diagnostic: %d visible UserWidget(s) listed", n)
-  else
-    DCT.log("UI diagnostic: UserWidget scan failed: %s", tostring(widgets))
-  end
-  local texts_ok, texts = pcall(function() return DCT.find_all("TextBlock") end)
-  if texts_ok then
-    local n = 0
-    for _, t in ipairs(texts or {}) do
-      if valid(t) and visible(t) and n < 250 then
-        local ok, text = pcall(function() return t:GetText():ToString() end)
-        if ok and text and text ~= "" then
-          local name, cls, outer = "?", "?", "?"
-          pcall(function() name = t:GetFullName() end)
-          pcall(function() cls = t:GetClass():GetFullName() end)
-          pcall(function() outer = t:GetOuter():GetFullName() end)
-          n = n + 1
-          DCT.log("UI text: %s | %s | outer=%s | %s", name, cls, outer, text)
-        end
-      end
-    end
-    DCT.log("UI diagnostic: %d visible text widget(s) listed", n)
-  else
-    DCT.log("UI diagnostic: TextBlock scan failed: %s", tostring(texts))
-  end
-  DCT.log("MultiMove UI diagnostic: end")
-end
-DCT.key("F10", dump_hover_ui)
-
 DCT.on("map_loaded", function() hint, hint_shown, tint_material = nil, nil, nil end)
