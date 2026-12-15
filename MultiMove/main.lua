@@ -1,4 +1,4 @@
--- MultiMove 1.0.5
+-- MultiMove 1.0.6
 --   Q            select / unselect the item you are looking at
 --   Shift+Q      the same for the item behind a wall
 --   Right click  clear the selection
@@ -767,3 +767,32 @@ DCT.every(150, function()
   end
 end)
 DCT.on("map_loaded", function() hint, hint_shown, tint_material = nil, nil, nil end)
+
+-- Add Multi Move usage to the game's Building Codex "How it works" text.
+-- The Codex widget may be created only when opened, so scan periodically and
+-- append once to the native text block that contains the last Building tip.
+local CODEX_ANCHOR = "Own names: look at a machine"
+local CODEX_MARKER = "Multi Move instructions:"
+local CODEX_TEXT = "Multi Move instructions: Look at a buildable and press Q to select it (Shift+Q selects through walls). Right-click clears the selection. Select multiple items, then press G on one and move it; the others follow. Items that do not fit are blocked."
+local codex_error
+
+local function add_codex_instructions()
+  for _, block in ipairs(DCT.find_all("TextBlock") or {}) do
+    if valid(block) then
+      local ok, text = pcall(function() return block:GetText():ToString() end)
+      if ok and type(text) == "string" and text:find(CODEX_ANCHOR, 1, true)
+        and not text:find(CODEX_MARKER, 1, true) then
+        block:SetText(FText(text .. "\n\n" .. CODEX_TEXT))
+        DCT.log("Multi Move instructions added to the Building Codex")
+      end
+    end
+  end
+end
+
+DCT.every(2000, function()
+  local ok, err = pcall(add_codex_instructions)
+  if not ok and not codex_error then
+    codex_error = true
+    DCT.log("Codex integration error: %s", tostring(err))
+  end
+end)
