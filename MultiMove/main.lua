@@ -1,4 +1,4 @@
--- MultiMove 1.0.1
+-- MultiMove 1.0.2
 --   Q            select / unselect the item you are looking at
 --   Shift+Q      the same for the item behind a wall
 --   Right click  clear the selection
@@ -293,14 +293,120 @@ local function blockers(lead_id, lead, new)
   local all = modules_by_rack()
   local ignore = ignore_list(all)
   local turn = new.yaw - lead.yaw
-  local list = {}
+  local list, set = {}, {}
   for id, e in pairs(selected) do
     if id ~= lead_id and valid(e.actor) then
       local hit = blocker(e, lead, new, turn, ignore)
-      if hit then list[#list + 1] = id .. " <- " .. hit end
+      if hit then list[#list + 1] = id .. " <- " .. hit; set[id] = true end
     end
   end
-  return list
+  return list, set
+end
+
+-- Red for the items that do not fit ------------------------------------------
+-- A copy of the game's ghost material with its colour switched to red. The colour
+-- parameter names are read from the game's own placeholder; if that fails, common
+-- names are tried.
+
+local RED = { R = 1, G = 0.08, B = 0.08, A = 1 }
+local red_mid, red_error
+
+local function material_param_names(material, field)
+  local names = {}
+  pcall(function()
+    local list = material[field]
+    for i = 1, #list do
+      local n = list[i].ParameterInfo.Name:ToString()
+      names[#names + 1] = n
+    end
+  end)
+  return names
+end
+
+local function red_material()
+  if valid(red_mid) then return red_mid end
+  if red_error then return nil end
+  local base = tint()
+  if not base then return nil end
+  local ok, mid = pcall(function()
+    local lib = DCT.object("/Script/Engine.Default__KismetMaterialLibrary")
+    local ok4, m = pcall(function()
+      return lib:CreateDynamicMaterialInstance(DCT.player(), base, FName("MultiMove_Red"), 0)
+    end)
+    if ok4 and valid(m) then return m end
+    return lib:CreateDynamicMaterialInstance(DCT.player(), base, FName("MultiMove_Red"))
+  end)
+  if not ok or not valid(mid) then
+    red_error = true
+    DCT.log("red material unavailable: %s", tostring(mid))
+    return nil
+  end
+  local vectors, scalars = {}, {}
+  pcall(function()
+    for _, preview in ipairs(DCT.find_all("BaquBuildPreviewActor")) do
+      local comps = preview:K2_GetComponentsByClass(DCT.object("/Script/Engine.StaticMeshComponent"))
+      for i = 1, #comps do
+        local c = comps[i]
+        pcall(function() c = c:get() end)
+        if valid(c) and not c:GetFullName():find("SnapMarkers", 1, true) then
+          local live = c:GetMaterial(0)
+          for _, n in ipairs(material_param_names(live, "VectorParameterValues")) do vectors[n] = true end
+          for _, n in ipairs(material_param_names(live, "ScalarParameterValues")) do scalars[n] = true end
+        end
+      end
+    end
+  end)
+  local found = next(vectors) ~= nil
+  if not found then
+    for _, n in ipairs({ "Color", "BaseColor", "Tint", "TintColor", "GhostColor", "Colour", "Emissive",
+      "EmissiveColor", "Fresnel Color", "FresnelColor" }) do vectors[n] = true end
+  end
+  local list = {}
+  for n in pairs(vectors) do
+    list[#list + 1] = n
+    pcall(function() mid:SetVectorParameterValue(FName(n), RED) end)
+  end
+  for n in pairs(scalars) do
+    local l = n:lower()
+    local value
+    if l:find("invalid", 1, true) or l:find("block", 1, true) or l:find("error", 1, true)
+      or l:find("deny", 1, true) or l:find("denied", 1, true) then value = 1
+    elseif l:find("valid", 1, true) or l:find("allow", 1, true) then value = 0 end
+    if value then pcall(function() mid:SetScalarParameterValue(FName(n), value) end) end
+    list[#list + 1] = n .. "(scalar)"
+  end
+  DCT.log("red material ready, parameters: %s", table.concat(list, ", "))
+  red_mid = mid
+  return mid
+end
+
+local function paint(e, material)
+  for _, part in ipairs(e.saved or {}) do
+    if part.materials and valid(part.c) then
+      for m in pairs(part.materials) do pcall(function() part.c:SetMaterial(m, material) end) end
+    end
+  end
+end
+
+-- `set`: ids of the items that do not fit; everything else gets the normal tint
+local function paint_blocked(set)
+  local red, normal = red_material(), tint()
+  if not (red and normal) then return end
+  for id, e in pairs(selected) do
+    local want = set[id] and "red" or "tint"
+    if e.painted ~= want then
+      paint(e, want == "red" and red or normal)
+      e.painted = want
+    end
+  end
+end
+
+local function unpaint_all()
+  local normal = tint()
+  for _, e in pairs(selected) do
+    if e.painted == "red" and normal then paint(e, normal) end
+    e.painted = nil
+  end
 end
 
 local function tell(text)
@@ -360,6 +466,7 @@ local function update_preview()
   local lead = id and selected[id]
   if not lead then
     blocked_now = 0
+    pcall(unpaint_all)
     restore_preview()
     return relight_lead()
   end
@@ -383,8 +490,11 @@ local function update_preview()
   local now = os.clock()
   if now - (checked_at or 0) > 0.25 then
     checked_at = now
-    blocked_now = #blockers(id, lead, { x = n.X, y = n.Y, z = n.Z,
+    local list, set = blockers(id, lead, { x = n.X, y = n.Y, z = n.Z,
       yaw = math.deg(2 * math.atan(q.Z, q.W)) })
+    blocked_now = #list
+    local ok, err = pcall(paint_blocked, set)
+    if not ok and not red_error then red_error = true DCT.log("red paint error: %s", tostring(err)) end
   end
   local pose = string.format("%.1f %.1f %.1f %.3f %.3f", n.X, n.Y, n.Z, q.Z, q.W)
   if pose == last_pose then return end
@@ -499,16 +609,20 @@ DCT.hook("/Script/BaquBuild.BaquBuilderComponent:ServerRequestMove",
         local list = blockers(id, old, new)
         if #list == 0 then return move_others(id, old, new, m) end
         for _, line in ipairs(list) do DCT.log("blocked: %s", line) end
-        -- put the held item back too, the group is placed together or not at all
+        -- the group is placed together or not at all: the held item goes back, then
+        -- you get it in your hand again, with the red items still showing
         local half = math.rad(old.yaw) / 2
         DCT.player().Builder:ServerRequestMove(actor, {
           Rotation = { X = 0, Y = 0, Z = math.sin(half), W = math.cos(half) },
           Translation = { X = old.x, Y = old.y, Z = old.z },
           Scale3D = { X = 1, Y = 1, Z = 1 } }, m, nil)
         remember(lead)
-        tell(#list .. " item(s) would not fit - nothing was moved")
+        tell("Does not fit: " .. #list .. " item(s) in red are blocked")
         moving = false
-        clear()
+        relight_lead()
+        DCT.after(150, function()
+          pcall(function() DCT.player().Builder:PickUp(actor) end)
+        end)
       end)
       if not ok then DCT.log("group move error: %s", tostring(err)) moving = false end
     end)
@@ -574,7 +688,7 @@ local function update_hint()
     end
   end
   if valid(pc) and valid(pc.Builder) and pc.Builder:IsMoveSession() and blocked_now > 0 then
-    label = blocked_now .. " item(s) do not fit - group will not be placed"
+    label = "Does not fit: " .. blocked_now .. " item(s) in red"
   end
   if notice and os.clock() < notice_until then label = notice end
   if not label then
