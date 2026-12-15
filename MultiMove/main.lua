@@ -1,0 +1,466 @@
+-- MultiMove 1.0.0
+--   Q            select / unselect the item you are looking at
+--   Shift+Q      the same for the item behind a wall
+--   Right click  clear the selection
+--   G            move ONE selected item as usual; the other selected items follow
+
+local selected, count = {}, 0
+local moving = false
+
+local function valid(o)
+  if o == nil then return false end
+  local ok, r = pcall(function() return o:IsValid() end)
+  return ok and r == true
+end
+
+-- Item under the crosshair ---------------------------------------------------
+
+local managers = {}
+
+local function is_placed_item(actor)
+  if not valid(managers[1]) then managers = DCT.find_all("BaquBuildManager") end
+  for _, manager in ipairs(managers) do
+    if valid(manager) and manager:IsRegistered(actor) then return true end
+  end
+  return false
+end
+
+-- first actor hit on a trace channel, skipping the actors in `ignore`
+local function trace(channel, reach, ignore)
+  local pc = DCT.player()
+  if not valid(pc) or not valid(pc.Pawn) then return nil end
+  local ksl = DCT.object("/Script/Engine.Default__KismetSystemLibrary")
+  local kml = DCT.object("/Script/Engine.Default__KismetMathLibrary")
+  local cam = pc.PlayerCameraManager
+  local from = cam:GetCameraLocation()
+  local dir = kml:GetForwardVector(cam:GetCameraRotation())
+  local to = { X = from.X + dir.X * reach, Y = from.Y + dir.Y * reach, Z = from.Z + dir.Z * reach }
+  local hit, none = {}, { R = 0, G = 0, B = 0, A = 0 }
+  if not ksl:LineTraceSingle(pc.Pawn, from, to, channel, false, ignore, 0, hit, true, none, none, 0) then
+    return nil
+  end
+  local actor = hit.HitObjectHandle.ReferenceObject:Get()
+  if valid(actor) and actor:IsA("/Script/Engine.ActorComponent") then actor = actor:GetOwner() end
+  return valid(actor) and actor or nil
+end
+
+-- hardware inside a rack counts as the rack
+local function rack_of(actor)
+  if actor and actor:IsA("/Script/AITycoon.DCTHardwareModule") then actor = actor:GetRack() end
+  return valid(actor) and actor or nil
+end
+
+-- through = true: the first placed item BEHIND whatever is in front of you
+local function aimed_actor(through)
+  local pc = DCT.player()
+  if not valid(pc) or not valid(pc.Pawn) then return nil end
+  local settings = DCT.settings("DCTBuildActionSettings")
+  local reach = settings and settings.LookReach or 500
+  if not through then
+    -- 0 = visibility (walls, structures), 2 = the game's interaction channel
+    local seen = rack_of(trace(0, reach, { pc.Pawn }))
+    if seen and is_placed_item(seen) then return seen end
+    return rack_of(trace(2, reach, { pc.Pawn }))
+  end
+  local ignore = { pc.Pawn }
+  for i = 1, 12 do
+    local hit = trace(0, 3000, ignore)
+    if not hit then return nil end
+    local item = rack_of(hit)
+    if i > 1 and item and is_placed_item(item) then return item end
+    ignore[#ignore + 1] = hit
+  end
+  return nil
+end
+
+-- Highlight ------------------------------------------------------------------
+
+local tint_material
+
+local function tint()
+  if valid(tint_material) then return tint_material end
+  for _, m in ipairs(DCT.find_all("Material")) do
+    if m:GetFullName():find("M_BaquBuild_Ghost", 1, true) then tint_material = m return m end
+  end
+  return nil
+end
+
+local function highlight(actor, saved)
+  local material = tint()
+  local guide = DCT.settings("DCTGuideSettings")
+  local stencil = guide and guide.TutorialOutlineStencil or 1
+  local comps = actor:K2_GetComponentsByClass(DCT.object("/Script/Engine.PrimitiveComponent"))
+  for i = 1, #comps do
+    local c = comps[i]
+    if type(c) == "userdata" and c.get then
+      local ok, inner = pcall(function() return c:get() end)
+      if ok and inner then c = inner end
+    end
+    if valid(c) then
+      saved[#saved + 1] = { c = c, depth = c.bRenderCustomDepth, stencil = c.CustomDepthStencilValue }
+      c:SetCustomDepthStencilValue(stencil)
+      c:SetRenderCustomDepth(true)
+      if material and c:IsA("/Script/Engine.StaticMeshComponent") then
+        local s = saved[#saved]
+        s.materials = {}
+        for m = 0, c:GetNumMaterials() - 1 do
+          s.materials[m] = c:GetMaterial(m)
+          c:SetMaterial(m, material)
+        end
+      end
+    end
+  end
+end
+
+local function unhighlight(saved)
+  for _, s in ipairs(saved) do
+    if valid(s.c) then
+      for m, mat in pairs(s.materials or {}) do
+        pcall(function() s.c:SetMaterial(m, valid(mat) and mat or nil) end)
+      end
+      s.c:SetRenderCustomDepth(s.depth)
+      s.c:SetCustomDepthStencilValue(s.stencil)
+    end
+  end
+end
+
+local function clear()
+  if count == 0 then return end
+  for _, entry in pairs(selected) do unhighlight(entry.saved) end
+  selected, count = {}, 0
+  DCT.log("selection cleared")
+end
+
+local function remember(entry)
+  local l = entry.actor:K2_GetActorLocation()
+  entry.x, entry.y, entry.z = l.X, l.Y, l.Z
+  entry.yaw = entry.actor:K2_GetActorRotation().Yaw
+end
+
+-- 5 items at company level 1, one more for every level after that
+local function select_limit()
+  local ok, level = pcall(function() return DCT.game_state():GetProgression():GetLevel() end)
+  level = ok and tonumber(level) or 1
+  return 5 + math.max(level - 1, 0)
+end
+
+local function toggle(actor)
+  if not valid(actor) then DCT.log("nothing in reach") return end
+  local id = actor:GetFullName()
+  if selected[id] then
+    unhighlight(selected[id].saved)
+    selected[id], count = nil, count - 1
+  elseif count >= select_limit() then
+    DCT.log("selection limit reached (%d)", select_limit())
+    return
+  elseif is_placed_item(actor) then
+    local entry = { actor = actor }
+    remember(entry)
+    entry.saved = {}
+    selected[id], count = entry, count + 1
+    local ok, err = pcall(highlight, actor, entry.saved)
+    if not ok then DCT.log("highlight error: %s", tostring(err)) end
+  else
+    DCT.log("not a placed item: %s", id)
+    return
+  end
+  DCT.log("%d item(s) selected", count)
+end
+
+local function pick(through)
+  if moving then return end
+  local pc = DCT.player()
+  if valid(pc) and valid(pc.Builder) and pc.Builder:IsMoveSession() then return end
+  toggle(aimed_actor(through))
+end
+
+local shift_at = -1
+DCT.key("Q", { "SHIFT" }, function()
+  shift_at = os.clock()
+  pick(true)
+end)
+-- wait a moment so Shift+Q is never also handled as Q
+DCT.key("Q", function()
+  DCT.after(40, function()
+    if os.clock() - shift_at > 0.2 then pick(false) end
+  end)
+end)
+
+DCT.key("RIGHT_MOUSE_BUTTON", clear)
+DCT.on("map_loaded", function() selected, count, moving = {}, 0, false end)
+
+-- Live preview ---------------------------------------------------------------
+-- While a selected item is held, the other selected items (still tinted) move
+-- along with it. They go back to their places when the move is confirmed or
+-- cancelled; the real move is then done by the game, below.
+
+local moved, lead_dimmed, last_pose = {}, nil, nil -- moved: actor name -> where it really is
+
+local function restore_preview()
+  for _, m in pairs(moved) do
+    if valid(m.actor) then
+      pcall(function()
+        m.actor:K2_SetActorLocationAndRotation(m.loc, m.rot, false, {}, true)
+        m.actor:SetActorEnableCollision(m.collision)
+      end)
+    end
+  end
+  moved = {}
+end
+
+local function relight_lead()
+  local e = lead_dimmed
+  lead_dimmed = nil
+  if e and not moving and selected[e.id] == e then pcall(highlight, e.actor, e.saved) end
+end
+
+-- rack name -> hardware that does not follow the rack by itself
+local function loose_hardware()
+  local map = {}
+  for _, part in ipairs(DCT.find_all("DCTHardwareModule")) do
+    local rack = part:GetRack()
+    if valid(rack) then
+      local id, parent = rack:GetFullName(), part:GetAttachParentActor()
+      if not (valid(parent) and parent:GetFullName() == id) then
+        map[id] = map[id] or {}
+        table.insert(map[id], part)
+      end
+    end
+  end
+  return map
+end
+
+local function start_moving(actor)
+  local l, r = actor:K2_GetActorLocation(), actor:K2_GetActorRotation()
+  local m = { actor = actor, loc = { X = l.X, Y = l.Y, Z = l.Z },
+    rot = { Pitch = r.Pitch, Yaw = r.Yaw, Roll = r.Roll },
+    collision = actor:GetActorEnableCollision() }
+  local root = actor:K2_GetRootComponent()
+  if valid(root) then root:SetMobility(2) end
+  -- so the previewed items never block the aim or the placement
+  actor:SetActorEnableCollision(false)
+  moved[actor:GetFullName()] = m
+end
+
+local function update_preview()
+  local pc = DCT.player()
+  local held, id
+  if not moving and count > 1 and valid(pc) and valid(pc.Builder) and pc.Builder:IsMoveSession() then
+    held = pc.Builder:GetHeldActor()
+    id = valid(held) and held:GetFullName()
+  end
+  local lead = id and selected[id]
+  if not lead then
+    restore_preview()
+    return relight_lead()
+  end
+  if lead_dimmed ~= lead then
+    restore_preview()
+    relight_lead()
+    -- the game shows its own placeholder for the held item
+    pcall(unhighlight, lead.saved)
+    lead.saved, lead.id, lead_dimmed = {}, id, lead
+    last_pose = nil
+    local hardware = loose_hardware()
+    for other, e in pairs(selected) do
+      if other ~= id and valid(e.actor) then
+        start_moving(e.actor)
+        for _, part in ipairs(hardware[other] or {}) do start_moving(part) end
+      end
+    end
+  end
+  local t = pc.Builder:GetPlacementState().Request.Transform
+  local q, n = t.Rotation, t.Translation
+  local pose = string.format("%.1f %.1f %.1f %.3f %.3f", n.X, n.Y, n.Z, q.Z, q.W)
+  if pose == last_pose then return end
+  last_pose = pose
+  local turn = math.deg(2 * math.atan(q.Z, q.W)) - lead.yaw
+  local c, s = math.cos(math.rad(turn)), math.sin(math.rad(turn))
+  for _, m in pairs(moved) do
+    if valid(m.actor) then
+      local dx, dy = m.loc.X - lead.x, m.loc.Y - lead.y
+      m.actor:K2_SetActorLocationAndRotation(
+        { X = n.X + dx * c - dy * s, Y = n.Y + dx * s + dy * c, Z = m.loc.Z + n.Z - lead.z },
+        { Pitch = m.rot.Pitch, Yaw = m.rot.Yaw + turn, Roll = m.rot.Roll }, false, {}, true)
+    end
+  end
+end
+
+local reported = false
+DCT.every(30, function()
+  local ok, err = pcall(update_preview)
+  if not ok and not reported then
+    reported = true
+    DCT.log("preview error: %s", tostring(err))
+  end
+end)
+DCT.on("map_loaded", function() moved, lead_dimmed = {}, nil end)
+
+-- Group move -----------------------------------------------------------------
+
+local function at(actor, x, y)
+  local l = actor:K2_GetActorLocation()
+  return math.abs(l.X - x) < 1 and math.abs(l.Y - y) < 1
+end
+
+local function move_others(lead_id, old, new, mode)
+  local turn = new.yaw - old.yaw
+  local c, s = math.cos(math.rad(turn)), math.sin(math.rad(turn))
+  local queue = {}
+  for id, e in pairs(selected) do
+    if id ~= lead_id and valid(e.actor) then
+      local dx, dy = e.x - old.x, e.y - old.y
+      local half = math.rad(e.yaw + turn) / 2
+      queue[#queue + 1] = { e = e,
+        x = new.x + dx * c - dy * s, y = new.y + dx * s + dy * c, z = e.z + new.z - old.z,
+        qz = math.sin(half), qw = math.cos(half) }
+    end
+  end
+  -- front items first, so they are out of the way of the ones behind
+  local mx, my = new.x - old.x, new.y - old.y
+  table.sort(queue, function(a, b) return a.e.x * mx + a.e.y * my > b.e.x * mx + b.e.y * my end)
+
+  -- spread over frames (about 8 ms of work each) so big groups do not freeze the game;
+  -- blocked items are retried as long as something still moves
+  local i, failed, done, progress = 1, {}, 0, false
+  DCT.every(16, function()
+    local start = os.clock()
+    local ok, err = pcall(function()
+      local pc = DCT.player()
+      repeat
+        local job = queue[i]
+        if not job then return end
+        i = i + 1
+        if valid(job.e.actor) then
+          pc.Builder:ServerRequestMove(job.e.actor, {
+            Rotation = { X = 0, Y = 0, Z = job.qz, W = job.qw },
+            Translation = { X = job.x, Y = job.y, Z = job.z },
+            Scale3D = { X = 1, Y = 1, Z = 1 } }, mode, nil)
+          if at(job.e.actor, job.x, job.y) then
+            remember(job.e); done, progress = done + 1, true
+          else
+            failed[#failed + 1] = job
+          end
+        end
+      until os.clock() - start > 0.008
+    end)
+    if ok and queue[i] then return false end
+    if ok and progress and #failed > 0 then
+      queue, i, failed, progress = failed, 1, {}, false
+      return false
+    end
+    if not ok then DCT.log("group move error: %s", tostring(err)) end
+    DCT.log("group move done: %d followed, %d blocked", done, #failed)
+    moving = false
+    clear()
+    return true
+  end)
+end
+
+DCT.hook("/Script/BaquBuild.BaquBuilderComponent:ServerRequestMove",
+  function(_, target, transform, mode)
+    if moving then return end
+    local actor = target:get()
+    if not valid(actor) then return end
+    local id = actor:GetFullName()
+    local lead = selected[id]
+    if not lead then return end
+    local t = transform:get()
+    local q = t.Rotation
+    local new = { x = t.Translation.X, y = t.Translation.Y, z = t.Translation.Z,
+      yaw = math.deg(2 * math.atan(q.Z, q.W)) }
+    local old = { x = lead.x, y = lead.y, z = lead.z, yaw = lead.yaw }
+    local m = mode:get()
+    moving = true
+    restore_preview()
+    DCT.after(30, function()
+      if not valid(actor) or not at(actor, new.x, new.y) then
+        DCT.log("the game rejected the move; group stays where it is")
+        moving = false
+        return
+      end
+      remember(lead)
+      local ok, err = pcall(move_others, id, old, new, m)
+      if not ok then DCT.log("group move error: %s", tostring(err)) moving = false end
+    end)
+  end)
+
+DCT.log("ready: Q select, right click clear, G moves the group")
+
+
+-- Hint beside the crosshair --------------------------------------------------
+
+local hint, hint_text, hint_shown, hint_error
+local made = 0
+
+local function new(class, outer)
+  made = made + 1
+  return StaticConstructObject(StaticFindObject("/Script/UMG." .. class), outer,
+    FName("MultiMove_" .. class .. made))
+end
+
+local function build_hint(pc)
+  local widget = new("UserWidget", pc)
+  local tree = new("WidgetTree", widget)
+  widget.WidgetTree = tree
+  local canvas = new("CanvasPanel", tree)
+  tree.RootWidget = canvas
+  local white = { R = 0.888, G = 0.922, B = 1, A = 1 }
+  local line = { R = 0.4, G = 0.5, B = 0.7, A = 1 }
+  local dark = { R = 0.002, G = 0.006, B = 0.014, A = 0.94 }
+  local panel = DCT.ui.box(tree, dark, line, 8, 1, { Left = 12, Top = 7, Right = 12, Bottom = 7 })
+  local row = new("HorizontalBox", tree)
+  panel:SetContent(row)
+  local cap = DCT.ui.box(tree, dark, line, 5, 1.5, { Left = 8, Top = 2, Right = 8, Bottom = 2 })
+  cap:SetContent(DCT.ui.text(tree, "Q", 15, white, "SemiBold"))
+  row:AddChildToHorizontalBox(cap):SetVerticalAlignment(2)
+  hint_text = DCT.ui.text(tree, "Multi select", 15, white, "Regular")
+  local slot = row:AddChildToHorizontalBox(hint_text)
+  slot:SetPadding({ Left = 10, Top = 0, Right = 0, Bottom = 0 })
+  slot:SetVerticalAlignment(2)
+  local place = canvas:AddChildToCanvas(panel)
+  place:SetAnchors({ Minimum = { X = 0.5, Y = 0.5 }, Maximum = { X = 0.5, Y = 0.5 } })
+  place:SetAlignment({ X = 0, Y = 0 })
+  place:SetAutoSize(true)
+  place:SetPosition({ X = 36, Y = 28 })
+  widget:SetVisibility(3)
+  widget:AddToViewport(50)
+  hint, hint_shown = widget, nil
+end
+
+local function update_hint()
+  local pc = DCT.player()
+  local label
+  if valid(pc) and not pc.bShowMouseCursor and valid(pc.Builder) and not pc.Builder:IsMoveSession() then
+    local actor = aimed_actor()
+    if actor and is_placed_item(actor) then
+      local limit = select_limit()
+      if selected[actor:GetFullName()] then
+        label = "Unselect  " .. count .. "/" .. limit
+      elseif count >= limit then
+        label = "Limit reached  " .. count .. "/" .. limit
+      else
+        label = "Multi select  " .. count .. "/" .. limit
+      end
+    end
+  end
+  if not label then
+    if valid(hint) and hint_shown then hint:SetVisibility(2); hint_shown = nil end
+    return
+  end
+  if not valid(hint) then build_hint(pc) end
+  if label ~= hint_shown then
+    hint_text:SetText(FText(label))
+    hint:SetVisibility(3)
+    hint_shown = label
+  end
+end
+
+DCT.every(150, function()
+  local ok, err = pcall(update_hint)
+  if not ok and not hint_error then
+    hint_error = true
+    DCT.log("hint error: %s", tostring(err))
+  end
+end)
+DCT.on("map_loaded", function() hint, hint_shown, tint_material = nil, nil, nil end)
