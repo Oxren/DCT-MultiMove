@@ -1,7 +1,7 @@
 {
   "id": "MultiMove",
   "name": "Multi Move",
-  "version": "1.0.8",
+  "version": "1.0.3",
   "author": "Truble",
   "description": "Q selects several items; move one and the rest follow.",
   "min_modkit": "0.5.3",
