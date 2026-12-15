@@ -1,4 +1,4 @@
--- MultiMove 1.0.2
+-- MultiMove 1.0.3
 --   Q            select / unselect the item you are looking at
 --   Shift+Q      the same for the item behind a wall
 --   Right click  clear the selection
@@ -409,6 +409,8 @@ local function unpaint_all()
   end
 end
 
+local NOT_HERE = "Oops... you can't place this here"
+
 local function tell(text)
   notice, notice_until = text, os.clock() + 4
 end
@@ -488,7 +490,7 @@ local function update_preview()
   local t = pc.Builder:GetPlacementState().Request.Transform
   local q, n = t.Rotation, t.Translation
   local now = os.clock()
-  if now - (checked_at or 0) > 0.25 then
+  if now - (checked_at or 0) > 0.12 then
     checked_at = now
     local list, set = blockers(id, lead, { x = n.X, y = n.Y, z = n.Z,
       yaw = math.deg(2 * math.atan(q.Z, q.W)) })
@@ -520,6 +522,60 @@ DCT.every(30, function()
   end
 end)
 DCT.on("map_loaded", function() moved, lead_dimmed = {}, nil end)
+
+-- Stop the placement itself -------------------------------------------------
+-- The game decides in its placement state (Check.bAllowed) whether G may place. While
+-- part of the group does not fit, that flag is forced to false (many times a second),
+-- so G does nothing and you stay in move mode. The game's own placeholder turns red too.
+
+local state_prop, state_checked
+
+local function find_state_prop(builder)
+  local found
+  local cls = builder:GetClass()
+  while valid(cls) and not found and cls:GetFName():ToString() ~= "ActorComponent" do
+    cls:ForEachProperty(function(p)
+      if found then return end
+      pcall(function()
+        if p:GetClass():GetFName():ToString() ~= "StructProperty" then return end
+        local request, check
+        p:GetStruct():ForEachProperty(function(q)
+          local n = q:GetFName():ToString()
+          if n == "Request" then request = true elseif n == "Check" then check = true end
+        end)
+        if request and check then found = p:GetFName():ToString() end
+      end)
+    end)
+    cls = cls:GetSuperStruct()
+  end
+  return found
+end
+
+DCT.every(8, function()
+  if blocked_now == 0 or state_checked == "failed" then return end
+  local pc = DCT.player()
+  if not valid(pc) or not valid(pc.Builder) or not pc.Builder:IsMoveSession() then return end
+  local builder = pc.Builder
+  if not state_prop then
+    state_prop = find_state_prop(builder)
+    if not state_prop then
+      state_checked = "failed"
+      DCT.log("placement state not found: the held group is put back instead")
+      return
+    end
+    DCT.log("placement state property: %s", state_prop)
+  end
+  pcall(function()
+    local check = builder[state_prop].Check
+    check.bAllowed = false
+    check.Reason = FText(NOT_HERE)
+  end)
+end)
+
+-- pressing G on a group that does not fit
+DCT.key("G", function()
+  if blocked_now > 0 then tell(NOT_HERE) end
+end)
 
 -- Group move -----------------------------------------------------------------
 
@@ -617,7 +673,7 @@ DCT.hook("/Script/BaquBuild.BaquBuilderComponent:ServerRequestMove",
           Translation = { X = old.x, Y = old.y, Z = old.z },
           Scale3D = { X = 1, Y = 1, Z = 1 } }, m, nil)
         remember(lead)
-        tell("Does not fit: " .. #list .. " item(s) in red are blocked")
+        tell(NOT_HERE)
         moving = false
         relight_lead()
         DCT.after(150, function()
