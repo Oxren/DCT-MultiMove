@@ -1,4 +1,4 @@
--- MultiMove 1.0.0
+-- MultiMove 1.0.1
 --   Q            select / unselect the item you are looking at
 --   Shift+Q      the same for the item behind a wall
 --   Right click  clear the selection
@@ -131,10 +131,25 @@ local function clear()
   DCT.log("selection cleared")
 end
 
+local function actor_bounds(actor)
+  local o, e = {}, {}
+  local ok = pcall(function() actor:GetActorBounds(true, o, e, false) end)
+  if not (ok and o.X and e.X) then
+    o, e = {}, {}
+    ok = pcall(function() actor:GetActorBounds(true, o, e) end)
+  end
+  if ok and o.X and e.X then return o, e end
+end
+
 local function remember(entry)
   local l = entry.actor:K2_GetActorLocation()
   entry.x, entry.y, entry.z = l.X, l.Y, l.Z
   entry.yaw = entry.actor:K2_GetActorRotation().Yaw
+  -- the box the item fills, relative to its own position
+  local o, e = actor_bounds(entry.actor)
+  if o then
+    entry.box = { dx = o.X - l.X, dy = o.Y - l.Y, dz = o.Z - l.Z, hx = e.X, hy = e.Y, hz = e.Z }
+  end
 end
 
 -- 5 items at company level 1, one more for every level after that
@@ -189,12 +204,115 @@ end)
 DCT.key("RIGHT_MOUSE_BUTTON", clear)
 DCT.on("map_loaded", function() selected, count, moving = {}, 0, false end)
 
+-- Does everything fit? -------------------------------------------------------
+-- The game only checks the item you hold. Every other item is checked here:
+-- nothing may end up inside a wall or inside another item.
+
+local blocked_now, notice, notice_until = 0, nil, 0
+local SHRINK = 8 -- cm; touching a wall or a neighbour is fine, overlapping is not
+local IGNORE = { "cable", "pipe", "wire", "decal", "light", "volume", "trigger", "spline",
+  "niagara", "sound", "audio", "fog", "camera", "marker", "snap", "navmesh", "postprocess" }
+local fit_error
+
+local function ignorable(actor)
+  local name = (actor:GetClass():GetFullName() .. " " .. actor:GetFullName()):lower()
+  for _, word in ipairs(IGNORE) do
+    if name:find(word, 1, true) then return true end
+  end
+  return false
+end
+
+-- rack name -> all its hardware, and the part of it that is not attached to the rack
+local function modules_by_rack()
+  local all, loose = {}, {}
+  for _, part in ipairs(DCT.find_all("DCTHardwareModule")) do
+    local rack = part:GetRack()
+    if valid(rack) then
+      local id, parent = rack:GetFullName(), part:GetAttachParentActor()
+      all[id] = all[id] or {}
+      table.insert(all[id], part)
+      if not (valid(parent) and parent:GetFullName() == id) then
+        loose[id] = loose[id] or {}
+        table.insert(loose[id], part)
+      end
+    end
+  end
+  return all, loose
+end
+
+-- what is in the way of this item at its new place, or nil
+local function blocker(e, lead, new, turn, ignore)
+  if not e.box then return nil end
+  local c, s = math.cos(math.rad(turn)), math.sin(math.rad(turn))
+  local ox = new.x + (e.x - lead.x) * c - (e.y - lead.y) * s
+  local oy = new.y + (e.x - lead.x) * s + (e.y - lead.y) * c
+  local oz = e.z + new.z - lead.z
+  local b = e.box
+  local center = { X = ox + b.dx * c - b.dy * s, Y = oy + b.dx * s + b.dy * c, Z = oz + b.dz }
+  local extent = {
+    X = math.max(math.abs(c) * b.hx + math.abs(s) * b.hy - SHRINK, 1),
+    Y = math.max(math.abs(s) * b.hx + math.abs(c) * b.hy - SHRINK, 1),
+    Z = math.max(b.hz - SHRINK, 1) }
+  -- a zero-length box trace reports whatever the box already overlaps
+  local ksl = DCT.object("/Script/Engine.Default__KismetSystemLibrary")
+  local none = { R = 0, G = 0, B = 0, A = 0 }
+  local skip = {}
+  for i = 1, #ignore do skip[i] = ignore[i] end
+  for _ = 1, 6 do
+    local hit = {}
+    local ok, found = pcall(function()
+      return ksl:BoxTraceSingle(DCT.player(), center, center, extent, { Pitch = 0, Yaw = 0, Roll = 0 },
+        0, false, skip, 0, hit, true, none, none, 0)
+    end)
+    if not ok then
+      if not fit_error then fit_error = true DCT.log("fit check unavailable: %s", tostring(found)) end
+      return nil
+    end
+    if not found then return nil end
+    local actor = hit.HitObjectHandle.ReferenceObject:Get()
+    if valid(actor) and actor:IsA("/Script/Engine.ActorComponent") then actor = actor:GetOwner() end
+    if not valid(actor) then return nil end
+    if not ignorable(actor) then return actor:GetFullName() end
+    skip[#skip + 1] = actor -- cables and the like do not count, look past them
+  end
+  return nil
+end
+
+local function ignore_list(all)
+  local pc = DCT.player()
+  local list = { pc.Pawn }
+  for id, e in pairs(selected) do
+    list[#list + 1] = e.actor
+    for _, part in ipairs(all[id] or {}) do list[#list + 1] = part end
+  end
+  return list
+end
+
+-- names of everything that blocks the group, for a lead moved from `lead` to `new`
+local function blockers(lead_id, lead, new)
+  local all = modules_by_rack()
+  local ignore = ignore_list(all)
+  local turn = new.yaw - lead.yaw
+  local list = {}
+  for id, e in pairs(selected) do
+    if id ~= lead_id and valid(e.actor) then
+      local hit = blocker(e, lead, new, turn, ignore)
+      if hit then list[#list + 1] = id .. " <- " .. hit end
+    end
+  end
+  return list
+end
+
+local function tell(text)
+  notice, notice_until = text, os.clock() + 4
+end
+
 -- Live preview ---------------------------------------------------------------
 -- While a selected item is held, the other selected items (still tinted) move
 -- along with it. They go back to their places when the move is confirmed or
 -- cancelled; the real move is then done by the game, below.
 
-local moved, lead_dimmed, last_pose = {}, nil, nil -- moved: actor name -> where it really is
+local moved, lead_dimmed, last_pose, checked_at = {}, nil, nil, nil -- moved: actor name -> where it really is
 
 local function restore_preview()
   for _, m in pairs(moved) do
@@ -216,18 +334,8 @@ end
 
 -- rack name -> hardware that does not follow the rack by itself
 local function loose_hardware()
-  local map = {}
-  for _, part in ipairs(DCT.find_all("DCTHardwareModule")) do
-    local rack = part:GetRack()
-    if valid(rack) then
-      local id, parent = rack:GetFullName(), part:GetAttachParentActor()
-      if not (valid(parent) and parent:GetFullName() == id) then
-        map[id] = map[id] or {}
-        table.insert(map[id], part)
-      end
-    end
-  end
-  return map
+  local _, loose = modules_by_rack()
+  return loose
 end
 
 local function start_moving(actor)
@@ -251,6 +359,7 @@ local function update_preview()
   end
   local lead = id and selected[id]
   if not lead then
+    blocked_now = 0
     restore_preview()
     return relight_lead()
   end
@@ -271,6 +380,12 @@ local function update_preview()
   end
   local t = pc.Builder:GetPlacementState().Request.Transform
   local q, n = t.Rotation, t.Translation
+  local now = os.clock()
+  if now - (checked_at or 0) > 0.25 then
+    checked_at = now
+    blocked_now = #blockers(id, lead, { x = n.X, y = n.Y, z = n.Z,
+      yaw = math.deg(2 * math.atan(q.Z, q.W)) })
+  end
   local pose = string.format("%.1f %.1f %.1f %.3f %.3f", n.X, n.Y, n.Z, q.Z, q.W)
   if pose == last_pose then return end
   last_pose = pose
@@ -380,7 +495,21 @@ DCT.hook("/Script/BaquBuild.BaquBuilderComponent:ServerRequestMove",
         return
       end
       remember(lead)
-      local ok, err = pcall(move_others, id, old, new, m)
+      local ok, err = pcall(function()
+        local list = blockers(id, old, new)
+        if #list == 0 then return move_others(id, old, new, m) end
+        for _, line in ipairs(list) do DCT.log("blocked: %s", line) end
+        -- put the held item back too, the group is placed together or not at all
+        local half = math.rad(old.yaw) / 2
+        DCT.player().Builder:ServerRequestMove(actor, {
+          Rotation = { X = 0, Y = 0, Z = math.sin(half), W = math.cos(half) },
+          Translation = { X = old.x, Y = old.y, Z = old.z },
+          Scale3D = { X = 1, Y = 1, Z = 1 } }, m, nil)
+        remember(lead)
+        tell(#list .. " item(s) would not fit - nothing was moved")
+        moving = false
+        clear()
+      end)
       if not ok then DCT.log("group move error: %s", tostring(err)) moving = false end
     end)
   end)
@@ -444,6 +573,10 @@ local function update_hint()
       end
     end
   end
+  if valid(pc) and valid(pc.Builder) and pc.Builder:IsMoveSession() and blocked_now > 0 then
+    label = blocked_now .. " item(s) do not fit - group will not be placed"
+  end
+  if notice and os.clock() < notice_until then label = notice end
   if not label then
     if valid(hint) and hint_shown then hint:SetVisibility(2); hint_shown = nil end
     return
