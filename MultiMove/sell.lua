@@ -11,6 +11,29 @@
 local M = {}
 
 local REMOVE = "/Script/BaquBuild.BaquBuilderComponent:ServerRequestRemove"
+local SUBTITLE = "This cannot be undone"
+
+local function ink(color) return { SpecifiedColor = color, ColorUseRule = 0 } end
+
+-- The first text widget in the tree (from `widget` down) that shows `value`, used to recolour a
+-- line the menu built itself (the subtitle sits in the header, out of reach of build(m)).
+local function find_text(widget, value)
+  local queue, i = { widget }, 1
+  while queue[i] and i <= 400 do
+    local w = queue[i]
+    i = i + 1
+    local text
+    pcall(function() text = w:GetText():ToString() end)
+    if text == value then return w end
+    local count = 0
+    pcall(function() count = w:GetChildrenCount() end)
+    for j = 0, count - 1 do
+      local child
+      pcall(function() child = w:GetChildAt(j) end)
+      if child ~= nil then queue[#queue + 1] = child end
+    end
+  end
+end
 
 -- "BP_DCT_CableShelf_C" -> "Cable shelf"
 local function humanize(class_name)
@@ -89,10 +112,37 @@ function M.start(api)
     return header + footer + padding + line_count() * line
   end
 
+  -- The X button of the panel gets the red Danger look of the Confirm button, and the warning line
+  -- under the title turns yellow.
+  local function paint_frame(m)
+    local style = DCT.ui.style()
+    local danger = style.buttons and style.buttons[5]       -- Danger in the game's style
+    local red = {
+      fill = danger and danger.fill or style.Danger,
+      hover = danger and danger.hover or style.Danger,
+      outline = danger and danger.outline or style.Danger,
+      text = danger and danger.text or style.Text,
+    }
+    for _, c in ipairs(m.controls or {}) do
+      local label
+      pcall(function() label = c.text:GetText():ToString() end)
+      if label == "X" then
+        c.fill, c.hover, c.state = red.fill, red.hover, nil
+        pcall(function() c.box:SetBrushColor(red.fill) end)
+        pcall(function() c.box.Background.OutlineSettings.Color.SpecifiedColor = red.outline end)
+        pcall(function() c.text:SetColorAndOpacity(ink(red.text)) end)
+        break
+      end
+    end
+    local subtitle = find_text(m.tree and m.tree.RootWidget, SUBTITLE)
+    if subtitle then pcall(function() subtitle:SetColorAndOpacity(ink(style.Warning)) end) end
+  end
+
   menu = DCT.ui.menu({
-    title = "Sell items", subtitle = "This cannot be undone", width = 560,
+    title = "Sell items", subtitle = SUBTITLE, width = 560,
     build = function(m)
       if not plan then return end
+      pcall(paint_frame, m)
       m:text(headline())
       if #plan.order > 1 then
         for _, name in ipairs(plan.order) do m:text(("    %d x %s"):format(plan.groups[name], name)) end
