@@ -25,11 +25,12 @@ local TEXTS = {
   title = "MultiMove",
   subtitle = "Select several items and move them all at once",
   steps = {
-    { key = "Q", text = "Look at an item and press Q to select it. It turns green. Press Q on it again to unselect it." },
+    { key = "Q", text = "Look at a rack, a shelf or a wall shelf and press Q to select it. It turns green. Press Q on it again to unselect it." },
     { key = "Shift + Q", text = "Looking at a wall? Shift + Q selects the first item behind it." },
     { key = "G", text = "Press G on one of the selected items to pick it up. All the other selected items come with it." },
     { key = "R  T", text = "Aim and rotate as usual. The whole group moves and turns together." },
     { key = "G", text = "Put it down. The group lands together and the selection clears." },
+    { key = "Hold X", text = "On a selected item: one panel asks if you want to sell the whole selection. Confirm sells everything, Cancel keeps everything." },
     { key = "Red", text = "Items in red do not fit. G does nothing until everything fits, so nothing is ever lost." },
     { key = "Right click", text = "Clears the selection." },
   },
@@ -191,7 +192,7 @@ function M.notes(limit)
   return {
     ("You can select 5 items at company level 1, and one more for every level. Your limit now: %d."):format(math.floor(limit())),
     "Only things the game lets you move with G can be selected.",
-    ("MultiMove %s by Truble."):format(DCT.mod.version),
+    ("MultiMove %s by Oxren."):format(DCT.mod.version),
   }
 end
 

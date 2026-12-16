@@ -1,0 +1,140 @@
+-- Selling the selected items with one confirmation.
+--
+-- The game sells one item when the player holds X on it (a request to the server: ServerRequestRemove).
+-- When that item is part of a selection of two or more, the request is caught here:
+--   1. the request is cancelled if the game allows it (its target is replaced by nothing),
+--   2. a panel asks "Do you want to sell 4 x Cable shelf?",
+--   3. on Confirm every selected item is sold the same way, a few per frame.
+-- Cancel (or Esc) sells nothing and keeps the selection.
+-- The panel is a DCT.ui.menu, so it looks like the game's own and takes care of the mouse.
+
+local M = {}
+
+local REMOVE = "/Script/BaquBuild.BaquBuilderComponent:ServerRequestRemove"
+
+-- "BP_DCT_CableShelf_C" -> "Cable shelf"
+local function humanize(class_name)
+  local text = class_name:gsub("^BP_DCT_", ""):gsub("^BP_", ""):gsub("_C$", ""):gsub("_", " ")
+  text = text:gsub("(%l)(%u)", "%1 %2"):gsub("(%a)(%d)", "%1 %2"):lower()
+  return (text:gsub("^%l", string.upper))
+end
+
+-- The name the player knows: the game's own display name when the item shows it, else made from its class
+local function display_name(actor)
+  local ok, name = pcall(function() return actor.Definition.DisplayName:ToString() end)
+  if ok and type(name) == "string" and name ~= "" then return name end
+  return humanize(actor:GetClass():GetFName():ToString())
+end
+M.display_name = display_name
+
+-- api: entries() -> the selection (item name -> { actor }), count(), clear(), tell(text), valid(object)
+function M.start(api)
+  local plan                -- what the open panel is about: { actors, groups, order, note }
+  local selling = false     -- our own requests are running: let them through
+  local menu
+
+  local function headline()
+    if #plan.order == 1 then
+      return ("Do you want to sell %d x %s?"):format(#plan.actors, plan.order[1])
+    end
+    return ("Do you want to sell %d items?"):format(#plan.actors)
+  end
+
+  -- about 8 ms of work per frame, so that a big group does not freeze the game
+  local function sell_all(actors)
+    selling = true
+    local index = 1
+    DCT.every(16, function()
+      local started = os.clock()
+      local ok, err = pcall(function()
+        local builder = DCT.player().Builder
+        while actors[index] do
+          local actor = actors[index]
+          index = index + 1
+          if api.valid(actor) then builder:ServerRequestRemove(actor) end
+          if os.clock() - started > 0.008 then return end
+        end
+      end)
+      if ok and actors[index] then return false end
+      if not ok then DCT.log("sell error: %s", tostring(err)) end
+      selling = false
+      api.clear()
+      -- the game removes the items a moment later: count what is gone
+      DCT.after(500, function()
+        local left = 0
+        for _, actor in ipairs(actors) do
+          if api.valid(actor) then left = left + 1 end
+        end
+        api.tell(("Sold %d of %d items"):format(#actors - left, #actors))
+        DCT.log("sold %d of %d items", #actors - left, #actors)
+      end)
+      return true
+    end)
+  end
+
+  menu = DCT.ui.menu({
+    title = "Sell items", subtitle = "This cannot be undone", width = 560, height = 380,
+    build = function(m)
+      if not plan then return end
+      m:text(headline())
+      if #plan.order > 1 then
+        for _, name in ipairs(plan.order) do m:text(("    %d x %s"):format(plan.groups[name], name)) end
+      end
+      if plan.note then m:text(plan.note) end
+      m:button("Confirm", "Danger", function()
+        local actors = plan.actors
+        plan = nil
+        menu:close()
+        sell_all(actors)
+      end)
+      m:button("Cancel", "Secondary", function()
+        plan = nil
+        menu:close()
+      end)
+    end,
+  })
+
+  local function ask(lead_gone)
+    local actors, groups, order = {}, {}, {}
+    for _, entry in pairs(api.entries()) do
+      if api.valid(entry.actor) then
+        actors[#actors + 1] = entry.actor
+        local name = display_name(entry.actor)
+        if not groups[name] then groups[name] = 0; order[#order + 1] = name end
+        groups[name] = groups[name] + 1
+      end
+    end
+    table.sort(order)
+    if #actors == 0 then plan = nil return end
+    plan = { actors = actors, groups = groups, order = order,
+      note = lead_gone and "The item you held was already sold by the game." or nil }
+    if not menu:open() then
+      plan = nil
+      api.tell("Could not open the sell panel, close other menus first")
+    end
+  end
+
+  DCT.hook(REMOVE, function(_, target)
+    if selling or plan then return end
+    local actor = target:get()
+    if not api.valid(actor) or not api.entries()[actor:GetFullName()] or api.count() < 2 then return end
+    plan = { actors = {}, order = {}, groups = {} } -- blocks a second panel until this one is asked
+    pcall(function() target:set(nil) end)           -- stop the game from selling just this one
+    DCT.after(100, function()
+      local ok, err = pcall(ask, not api.valid(actor))
+      if not ok then
+        plan = nil
+        DCT.log("sell panel error: %s", tostring(err))
+      end
+    end)
+  end)
+
+  -- Esc or the X button close the panel without a callback: forget the plan then
+  DCT.every(200, function()
+    if plan and #plan.actors > 0 and not menu:is_open() then plan = nil end
+  end)
+
+  DCT.on("map_loaded", function() plan, selling = nil, false end)
+end
+
+return M

@@ -4,14 +4,16 @@ Select several items in **DataCenter Tycoon** and move them all at once. Built o
 
 > Unofficial community project. Not affiliated with or endorsed by the developer of DataCenter Tycoon.
 
-**[Download v1.0.4](../../releases/tag/MultiMove-v1.0.4)**
+**[Download v1.0.5](../../releases/tag/MultiMove-v1.0.5)**
 
 ## Features
 
 - **Multi select** items with **Q**
 - **Group move** with the game's normal **G** move
 - **Live preview:** selected items follow your aim and rotate with the group
+- **Sell the whole selection** with one confirmation (**Hold X**)
 - **Select behind walls** with **Shift + Q**
+- **Guide page** in the Company menu, right below the Codex
 - **Level-based limit:** 5 items at level 1, one more every level
 - A hint beside the crosshair shows how many you've selected
 
@@ -22,6 +24,7 @@ Select several items in **DataCenter Tycoon** and move them all at once. Built o
 | **Q** | Select or unselect an item |
 | **Shift + Q** | Select or unselect an item behind a wall |
 | **G** | Move the group (press it on a selected item) |
+| **Hold X** | Sell the whole selection (asks once) |
 | **Right click** | Clear the selection |
 
 ## How to use
@@ -33,8 +36,8 @@ Select several items in **DataCenter Tycoon** and move them all at once. Built o
 
 ## Install
 
-1. Install [DCT ModKit](https://github.com/MajinBarx/DCTModKit#installation) 0.5.3 or newer (includes UE4SS setup).
-2. Download `MultiMove-v1.0.3.zip` from the release.
+1. Install [DCT ModKit](https://github.com/MajinBarx/DCTModKit#installation) 0.6.1 or newer (includes UE4SS setup).
+2. Download `MultiMove-v1.0.5.zip` from the release.
 3. Extract it into `DataCenter Tycoon\DCTMods\`, so that `DCTMods\MultiMove\mod.json` exists.
 4. Restart the game.
 
