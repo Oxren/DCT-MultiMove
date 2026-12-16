@@ -6,6 +6,10 @@
 -- UE4SS cannot remove a key bind while the game runs, so every key a player may
 -- choose is bound once at start, and each press is checked against the current
 -- value of config.json. Shown keys are the ones the launcher offers in mod.json.
+-- Needs DCT ModKit 0.7.1: since then DCT.key watches the keys in dctmk_native.dll
+-- and runs on the game thread, so a key and a hook can no longer crash the game.
+-- A key with modifiers fires only when exactly those are held, so Shift + key
+-- is always separate from key.
 --
 --   Shift + key   select behind walls (the same as Shift + Q before)
 --   keys.capture(done)   wait for the next key press: done(name), for the page in game
