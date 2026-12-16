@@ -4,7 +4,7 @@ Select several items in **DataCenter Tycoon** and move them all at once. Built o
 
 > Unofficial community project. Not affiliated with or endorsed by the developer of DataCenter Tycoon.
 
-**[Download v1.0.5](../../releases/tag/MultiMove-v1.0.6)**
+**[Download v1.0.6](../../releases/tag/MultiMove-v1.0.6)**
 
 ## Features
 
