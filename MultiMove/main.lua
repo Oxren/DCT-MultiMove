@@ -3,10 +3,11 @@
 --   Shift + Q    the same for the first item behind a wall
 --   G            move one selected item as usual, the other selected items follow
 --   Right click  clear the selection
+--   Hold X       on a selected item: one confirmation to sell the whole selection (sell.lua)
 --
 -- Parts: aiming, highlight, selection, fit check, red items, live preview,
 --        stopping a placement, group move, hint, guide page, reset.
--- The guide page (a MultiMove entry in the Company menu) lives in codex_page.lua.
+-- Other files: codex_page.lua is the MultiMove page in the Company menu, sell.lua sells a selection.
 
 local selected, count = {}, 0   -- selected: actor name -> entry { actor, saved, x, y, z, yaw, box }
 local moving = false            -- the group is being placed right now
@@ -48,6 +49,20 @@ local function is_placed_item(actor)
   return false
 end
 
+-- The placed item a thing belongs to: the thing itself, or the first of its parents
+-- (the actor it is attached to or owned by) that the game registered as placed
+local function placed_owner(actor)
+  local current = actor
+  for _ = 1, 4 do
+    if not valid(current) then return nil end
+    if is_placed_item(current) then return current end
+    local parent = current:GetAttachParentActor()
+    if not valid(parent) then parent = current:GetOwner() end
+    current = parent
+  end
+  return nil
+end
+
 local function hit_actor(hit)
   local actor = hit.HitObjectHandle.ReferenceObject:Get()
   if valid(actor) and actor:IsA("/Script/Engine.ActorComponent") then actor = actor:GetOwner() end
@@ -86,15 +101,16 @@ local function aimed_actor(through)
     local reach = settings and settings.LookReach or 500
     -- channel 0 = visibility (walls, structures), 2 = the game's interaction channel
     local seen = rack_of(trace(0, reach, { pc.Pawn }))
-    if seen and is_placed_item(seen) then return seen end
+    local owner = seen and placed_owner(seen)
+    if owner then return owner end
     return rack_of(trace(2, reach, { pc.Pawn }))
   end
   local ignore = { pc.Pawn }
   for i = 1, 12 do
     local hit = trace(0, 3000, ignore)
     if not hit then return nil end
-    local item = rack_of(hit)
-    if i > 1 and item and is_placed_item(item) then return item end
+    local owner = i > 1 and placed_owner(rack_of(hit))
+    if owner then return owner end
     ignore[#ignore + 1] = hit
   end
   return nil
@@ -160,6 +176,10 @@ local function clear()
   DCT.log("selection cleared")
 end
 
+local function tell(text)
+  notice, notice_until = text, os.clock() + 4
+end
+
 local function actor_bounds(actor)
   for _, fourth_argument in ipairs({ true, false }) do -- the signature differs between engine builds
     local o, e = {}, {}
@@ -188,8 +208,14 @@ local function select_limit()
   return 5 + math.max(math.floor(level) - 1, 0)
 end
 
-local function toggle(actor)
-  if not valid(actor) then DCT.log("nothing in reach") return end
+local function toggle(aimed)
+  if not valid(aimed) then DCT.log("nothing in reach") return end
+  local actor = placed_owner(aimed)
+  if not actor then
+    tell("Can't select this: " .. aimed:GetClass():GetFName():ToString())
+    DCT.log("not a placed item: %s", aimed:GetFullName())
+    return
+  end
   local id = actor:GetFullName()
   local entry = selected[id]
   if entry then
@@ -198,15 +224,12 @@ local function toggle(actor)
   elseif count >= select_limit() then
     DCT.log("selection limit reached (%d)", select_limit())
     return
-  elseif is_placed_item(actor) then
+  else
     entry = { actor = actor, saved = {} }
     remember(entry)
     selected[id], count = entry, count + 1
     local ok, err = pcall(highlight, actor, entry.saved)
     if not ok then DCT.log("highlight error: %s", tostring(err)) end
-  else
-    DCT.log("not a placed item: %s", id)
-    return
   end
   DCT.log("%d item(s) selected", count)
 end
@@ -447,10 +470,6 @@ local function unpaint_all()
     if e.painted == "red" and normal then paint(e, normal) end
     e.painted = nil
   end
-end
-
-local function tell(text)
-  notice, notice_until = text, os.clock() + 4
 end
 
 -- Live preview ---------------------------------------------------------------
@@ -794,8 +813,8 @@ local function hint_label(pc)
     return nil
   end
   if pc.bShowMouseCursor then return nil end
-  local actor = aimed_actor()
-  if not (actor and is_placed_item(actor)) then return nil end
+  local actor = placed_owner(aimed_actor())
+  if not actor then return nil end
   local limit = select_limit()
   if selected[actor:GetFullName()] then return "Unselect  " .. count .. "/" .. limit end
   if count >= limit then return "Limit reached  " .. count .. "/" .. limit end
@@ -828,8 +847,16 @@ end)
 
 -- Guide page in the Company menu --------------------------------------------
 
-local ok, err = pcall(function() require("codex_page").start({ limit = select_limit }) end)
-if not ok then DCT.warn("guide page not started: %s", tostring(err)) end
+-- Parts with their own file: a failure in one of them is logged and the rest keeps working
+local function start_part(name, api)
+  local ok, err = pcall(function() require(name).start(api) end)
+  if not ok then DCT.warn("%s not started: %s", name, tostring(err)) end
+end
+
+start_part("codex_page", { limit = select_limit })
+
+start_part("sell", { entries = function() return selected end, count = function() return count end,
+  clear = clear, tell = tell, valid = valid })
 
 -- A new world destroys every widget and actor: forget them all ----------------
 
