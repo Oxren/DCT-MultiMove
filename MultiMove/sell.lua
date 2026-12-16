@@ -72,8 +72,25 @@ function M.start(api)
     end)
   end
 
+  -- The panel is as tall as it needs to be: the menu takes a fixed height, so the text
+  -- lines are counted here and the height grows with them (and shrinks for a single item).
+  local function line_count()
+    local n = 1            -- the headline
+    if #plan.order > 1 then n = n + #plan.order end
+    if plan.note then n = n + 1 end
+    return n
+  end
+  local function menu_height()
+    local style = DCT.ui.style()
+    local line = math.floor((style.SmallSize or 15) * 1.6 * (DCT.ui.font_scale or 1) + 0.5)
+    local header = math.floor(style.PageTitleSize or 24) + line + 16 -- title + subtitle + gap
+    local footer = (style.ControlHeight or 44) + 16                   -- buttons
+    local padding = 2 * (style.SpaceXL or 24) + 2 * (style.SpaceL or 16)
+    return header + footer + padding + line_count() * line
+  end
+
   menu = DCT.ui.menu({
-    title = "Sell items", subtitle = "This cannot be undone", width = 560, height = 380,
+    title = "Sell items", subtitle = "This cannot be undone", width = 560,
     build = function(m)
       if not plan then return end
       m:text(headline())
@@ -108,6 +125,7 @@ function M.start(api)
     if #actors == 0 then plan = nil return end
     plan = { actors = actors, groups = groups, order = order,
       note = lead_gone and "The item you held was already sold by the game." or nil }
+    menu.opts.height = menu_height()
     if not menu:open() then
       plan = nil
       api.tell("Could not open the sell panel, close other menus first")
