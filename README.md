@@ -4,7 +4,7 @@ Select several items in **DataCenter Tycoon** and move them all at once. Built o
 
 > Unofficial community project. Not affiliated with or endorsed by the developer of DataCenter Tycoon.
 
-**[Download v1.0.8](../../releases/tag/MultiMove-v1.0.8)**
+**[Download v1.1.0](../../releases/tag/MultiMove-v1.1.0)**
 
 ## Features
 
@@ -16,6 +16,7 @@ Select several items in **DataCenter Tycoon** and move them all at once. Built o
 - **Guide page** in the Company menu, right below the Codex
 - **Level-based limit:** 5 items at level 1, one more every level
 - A hint beside the crosshair shows how many you've selected
+- **Change the select key:** in the ModRack Launcher under **My mods > Multi Move**, or on the MultiMove page in the Company menu
 
 ## Controls
 
@@ -27,6 +28,8 @@ Select several items in **DataCenter Tycoon** and move them all at once. Built o
 | **Hold X** | Sell the whole selection (asks once) |
 | **Right click** | Clear the selection |
 
+**Q** is only the default: pick another key in the launcher (it is saved in `DCTMods\MultiMove\config.json` as `select_key`) or on the MultiMove page in the Company menu. The game itself uses **Q** for *Straighten / route*, so with Q as the select key both things happen on the same press.
+
 ## How to use
 
 1. Look at an item and press **Q**.
@@ -37,7 +40,7 @@ Select several items in **DataCenter Tycoon** and move them all at once. Built o
 ## Install
 
 1. Install [DCT ModKit](https://github.com/MajinBarx/DCTModKit#installation) 0.6.1 or newer (includes UE4SS setup).
-2. Download `MultiMove-v1.0.8.zip` from the release.
+2. Download `MultiMove-v1.1.0.zip` from the release.
 3. Extract it into `DataCenter Tycoon\DCTMods\`, so that `DCTMods\MultiMove\mod.json` exists.
 4. Restart the game.
 

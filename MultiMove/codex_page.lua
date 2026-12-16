@@ -24,9 +24,10 @@ local TEXTS = {
   entry = "MultiMove",
   title = "MultiMove",
   subtitle = "Select several items and move them all at once",
+  -- { key = true } rows carry the select key (Q unless the player chose another one)
   steps = {
-    { key = "Q", text = "Look at a rack, a shelf or a wall shelf and press Q to select it. It turns green. Press Q on it again to unselect it." },
-    { key = "Shift + Q", text = "Looking at a wall? Shift + Q selects the first item behind it." },
+    { key = "{K}", text = "Look at a rack, a shelf or a wall shelf and press {K} to select it. It turns green. Press {K} on it again to unselect it.", select = true },
+    { key = "Shift + {K}", text = "Looking at a wall? Shift + {K} selects the first item behind it.", select = true },
     { key = "G", text = "Press G on one of the selected items to pick it up. All the other selected items come with it." },
     { key = "R  T", text = "Aim and rotate as usual. The whole group moves and turns together." },
     { key = "G", text = "Put it down. The group lands together and the selection clears." },
@@ -35,6 +36,11 @@ local TEXTS = {
     { key = "Right click", text = "Clears the selection." },
   },
 }
+
+-- The texts with the select key filled in ("{K}" is the key's name, e.g. Q)
+local function filled(step, label)
+  return (step.key:gsub("{K}", label)), (step.text:gsub("{K}", label))
+end
 
 -- Helpers ---------------------------------------------------------------------------------------
 
@@ -120,7 +126,26 @@ end
 
 -- The page ----------------------------------------------------------------------------------------
 
-local function build_page(tree, style, limit)
+local function refresh_keys(parts, edit, keys)
+  local label = keys.label()
+  local function show(widget, value)
+    if valid(widget) then widget:SetText(FText(value)) end
+  end
+  for _, part in ipairs(parts or {}) do
+    local key_text, body_text = filled(part.step, label)
+    show(part.cap, key_text)
+    show(part.body, body_text)
+  end
+  if edit then
+    local waiting = keys.is_capturing()
+    show(edit.key_cap, waiting and "..." or label)
+    show(edit.button_label, waiting and "Waiting for a key" or "Change key")
+    show(edit.state, waiting and "Press the key you want for selecting. Esc cancels."
+      or ("Select key now: " .. label))
+  end
+end
+
+local function build_page(tree, style, limit, label)
   local card = style.panels[1] or { fill = RAIL_ACTIVE, outline = style.InputOutline, width = 1 }
   local function text(value, size, color, face) return DCT.ui.text(tree, value, size, color, face) end
 
@@ -153,19 +178,26 @@ local function build_page(tree, style, limit)
   -- how it works: one row per step, a key cap on the left and the text next to it
   local steps = new("VerticalBox", tree)
   add(steps, text("How it works", HEADING_SIZE, style.Text, "SemiBold"), pad(0, 0, 0, 6))
+  local key_parts = {} -- { text = TextBlock, select = true } of the rows that show the select key
   for _, step in ipairs(TEXTS.steps) do
+    local key_text, body_text = filled(step, label())
     local row = new("HorizontalBox", tree)
     local cap = DCT.ui.box(tree, CLEAR, style.TextSubtle, 5, 1.5, pad(10, 2, 10, 2))
-    cap:SetContent(text(step.key, style.SmallSize, style.Text, "SemiBold"))
+    local cap_text = text(key_text, style.SmallSize, style.Text, "SemiBold")
+    cap:SetContent(cap_text)
     local column = new("SizeBox", tree)
     column:SetWidthOverride(150)
     local cap_slot = column:SetContent(cap)
     if valid(cap_slot) then cap_slot:SetHorizontalAlignment(1) end
     row:AddChildToHorizontalBox(column):SetVerticalAlignment(1)
-    local slot = row:AddChildToHorizontalBox(wrapped(step.text, style.BodySize, style.Text))
+    local body_text_widget = wrapped(body_text, style.BodySize, style.Text)
+    local slot = row:AddChildToHorizontalBox(body_text_widget)
     slot:SetSize(FILL)
     slot:SetVerticalAlignment(2)
     add(steps, row, pad(0, 8, 0, 0))
+    if step.select then
+      key_parts[#key_parts + 1] = { cap = cap_text, body = body_text_widget, step = step }
+    end
   end
   add(body, boxed(steps), pad(0, 16, 0, 0))
 
@@ -179,13 +211,41 @@ local function build_page(tree, style, limit)
   end
   add(body, boxed(notes), pad(0, 16, 0, 0))
 
+  -- the select key: what it is now and a button to choose another one
+  local edit = new("VerticalBox", tree)
+  add(edit, text("Select key", HEADING_SIZE, style.Text, "SemiBold"), pad(0, 0, 0, 6))
+  local edit_row = new("HorizontalBox", tree)
+  local key_cap_box = DCT.ui.box(tree, card.fill, card.outline, style.CornerRadius, card.width or 1, pad(12, 6, 12, 6))
+  local key_cap_widget = text(label(), style.BodySize, style.Text, "SemiBold")
+  key_cap_box:SetContent(key_cap_widget)
+  edit_row:AddChildToHorizontalBox(key_cap_box):SetVerticalAlignment(1)
+
+  local button = DCT.ui.box(tree, card.fill, style.AccentBright or card.outline, style.CornerRadius,
+    card.width or 1.5, pad(14, 6, 14, 6))
+  local button_label = text("Change key", style.BodySize, style.Text, "SemiBold")
+  button:SetContent(button_label)
+  button:SetVisibility(0) -- the box takes the mouse, IsHovered asks for it
+  local button_slot = edit_row:AddChildToHorizontalBox(button)
+  button_slot:SetPadding(pad(14, 0, 0, 0))
+  button_slot:SetVerticalAlignment(1)
+
+  local key_state = wrapped("Select key now: " .. label(), style.BodySize, style.TextSubtle)
+  local key_state_slot = edit_row:AddChildToHorizontalBox(key_state)
+  key_state_slot:SetPadding(pad(14, 0, 0, 0))
+  key_state_slot:SetSize(FILL)
+  key_state_slot:SetVerticalAlignment(1)
+
+  add(edit, edit_row, pad(0, 4, 0, 0))
+  add(body, boxed(edit), pad(0, 16, 0, 0))
+
   local page = new("VerticalBox", tree)
   local scroll = new("ScrollBox", tree)
   scroll:AddChild(body)
   local slot = page:AddChildToVerticalBox(scroll)
   slot:SetSize(FILL)
   slot:SetPadding(pad(32, 20, 24, 20))
-  return page, lines
+  local edit_widgets = { key_cap = key_cap_widget, button = button, button_label = button_label, state = key_state }
+  return page, lines, key_parts, edit_widgets
 end
 
 function M.notes(limit)
@@ -248,13 +308,14 @@ local function place_below_codex(s)
   end)
 end
 
-local function mount(menu, frame, style, limit)
+local function mount(menu, frame, style, limit, keys)
   local tree = menu.WidgetTree
   local s = { menu = menu, pages = frame.Pages, rail = frame.Rail, items = frame.Rail.ItemBox,
     header = try(function() return valid(frame.Header) and frame.Header or nil end) or menu.Header,
     stands = {} }
   s.stock = stock_items(s.rail)
-  s.page, s.lines = build_page(tree, style, limit)
+  s.keys = keys
+  s.page, s.lines, s.key_parts, s.key_edit = build_page(tree, style, limit, keys.label)
   s.tab = build_tab(tree, style, s.stock)
   s.heading = DCT.ui.text(tree, "MULTIMOVE", style.CaptionSize, style.TextSubtle, "SemiBold")
   s.entry = new("VerticalBox", tree)
@@ -366,13 +427,14 @@ local function reselect_stock(s)
   s.deselected = nil
 end
 
-local function open_page(s, style, limit)
+local function open_page(s, style, limit, keys)
   if s.open then return end
   s.open = true
   s.previous = s.pages:GetActiveWidget()
   for i, line in ipairs(M.notes(limit)) do
     if s.lines[i] then s.lines[i]:SetText(FText(line)) end
   end
+  refresh_keys(s.key_parts, s.key_edit, keys)
   take_header(s)
   s.pages:SetActiveWidget(s.page)
   deselect_stock(s, style)
@@ -381,6 +443,8 @@ end
 local function close_page(s)
   if not s.open then return end
   s.open = false
+  -- never leave the page waiting for a key while the player looks somewhere else
+  if s.keys and s.keys.is_capturing and s.keys.is_capturing() then s.keys.cancel_capture() end
   -- if the player chose another page of the game, that page is already showing
   local moved = valid(s.pages) and not same(s.pages:GetActiveWidget(), s.page)
   if not moved and valid(s.pages) and valid(s.previous) then s.pages:SetActiveWidget(s.previous) end
@@ -400,6 +464,16 @@ end
 
 function M.start(options)
   local limit = options.limit
+  -- keys.lua of the mod, unless a caller passes its own
+  local keys = options.keys
+  if not keys then
+    local ok, loaded = pcall(require, "keys")
+    if ok and loaded then keys = loaded end
+  end
+  if not keys then
+    local name = "Q"
+    keys = { label = function() return name end, is_capturing = function() return false end }
+  end
   local state, wait, menu_open = nil, 0, false
   local warned = {}
 
@@ -416,6 +490,7 @@ function M.start(options)
     menu_open = menu ~= nil
     if not menu then
       if state then close_page(state) end
+      if keys.is_capturing and keys.is_capturing() then keys.cancel_capture() end
       return
     end
     local style = DCT.ui.style()
@@ -428,10 +503,18 @@ function M.start(options)
       wait = 20 -- when the menu is not ready yet, try again in half a second
       local frame = find_frame(menu)
       assert(valid(frame), "list and page switcher of the Company menu not found")
-      state = mount(menu, frame, style, limit)
+      state = mount(menu, frame, style, limit, keys)
       DCT.log("MultiMove page added to the Company menu")
     end
     if state.open and not same(state.pages:GetActiveWidget(), state.page) then close_page(state) end
+    if state.open then
+      local label = keys.label()
+      if state.shown_label ~= label or state.shown_waiting ~= keys.is_capturing() then
+        state.shown_label = label
+        state.shown_waiting = keys.is_capturing()
+        refresh_keys(state.key_parts, state.key_edit, keys)
+      end
+    end
     paint_tab(state.tab, style, state.open)
   end
 
@@ -439,10 +522,25 @@ function M.start(options)
   local function click()
     if not state or not same(company_menu(), state.menu) then return end
     local style = DCT.ui.style()
-    if try(function() return state.tab.body:IsHovered() end) then
-      open_page(state, style, limit)
-    elseif state.open and try(function() return state.rail:IsHovered() end) then
+    local function hovered(widget)
+      return valid(widget) and try(function() return widget:IsHovered() end) == true
+    end
+    if hovered(state.tab.body) then
+      open_page(state, style, limit, keys)
+    elseif state.open and hovered(state.rail) then
       close_page(state)
+    elseif state.open and hovered(state.key_edit and state.key_edit.button) then
+      if keys.is_capturing() then
+        keys.cancel_capture()
+      elseif keys.capture then
+        keys.capture(function()
+          -- the page is still open: show the new key at once
+          if state then
+            refresh_keys(state.key_parts, state.key_edit, keys)
+            state.shown_label, state.shown_waiting = keys.label(), keys.is_capturing()
+          end
+        end)
+      end
     end
   end
 
