@@ -1,20 +1,23 @@
 {
   "id": "MultiMove",
   "name": "Multi Move",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "author": "Oxren",
   "description": "Select several items, move or sell them all at once.",
   "descriptions": {
     "de": "Mehrere Gegenstände auswählen und alle auf einmal verschieben oder verkaufen."
   },
-  "min_modkit": "0.6.1",
+  "min_modkit": "0.7.1",
   "multiplayer": "host_only",
   "settings": [
     {
       "key": "select_key",
       "type": "key",
       "default": "Q",
-      "label": { "en": "Select key", "de": "Auswahltaste" },
+      "label": {
+        "en": "Select key",
+        "de": "Auswahltaste"
+      },
       "help": {
         "en": "Selects or unselects the item you look at. Shift + key selects behind walls. The game uses Q for Straighten / route.",
         "de": "Wählt den Gegenstand vor dir aus oder ab. Shift + Taste wählt hinter Wänden aus. Das Spiel nutzt Q für Geraderichten / Route."
