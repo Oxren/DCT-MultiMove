@@ -16,10 +16,21 @@ local notice, notice_until      -- a short message for the hint
 
 local NOT_HERE = "Oops... you can't place this here"
 
+-- DCT.valid (ModKit 0.8.0) also sees objects the engine has already destroyed; UE4SS' own
+-- IsValid accepts them for up to a minute
 local function valid(o)
   if o == nil then return false end
+  if DCT.valid then
+    local ok, r = pcall(DCT.valid, o)
+    if ok and r ~= nil then return r == true end
+  end
   local ok, r = pcall(function() return o:IsValid() end)
   return ok and r == true
+end
+
+-- A short message in the game's notification corner (ModKit 0.8.0)
+local function toast(text, kind)
+  if DCT.toast then pcall(DCT.toast, text, kind or "info") end
 end
 
 -- items of an array may arrive wrapped; plain objects are returned as they are
@@ -52,6 +63,10 @@ end
 -- The placed item a thing belongs to: the thing itself, or the first of its parents
 -- (the actor it is attached to or owned by) that the game registered as placed
 local function placed_owner(actor)
+  if DCT.placed_owner then
+    local ok, owner = pcall(DCT.placed_owner, actor)
+    if ok and (owner == nil or valid(owner)) then return owner end
+  end
   local current = actor
   for _ = 1, 4 do
     if not valid(current) then return nil end
@@ -99,11 +114,25 @@ local function aimed_actor(through)
   if not through then
     local settings = DCT.settings("DCTBuildActionSettings")
     local reach = settings and settings.LookReach or 500
+    -- DCT.aim (ModKit 0.8.0) does the same trace with the reach of the game itself
+    if DCT.aim then
+      local ok, _, info = pcall(DCT.aim, {})
+      if ok and info then
+        if valid(info.placed) then return info.placed end
+        -- the game's interaction channel: thin things the visibility trace misses
+        local hit = rack_of(trace(2, reach, { pc.Pawn }))
+        return placed_owner(hit)
+      end
+    end
     -- channel 0 = visibility (walls, structures), 2 = the game's interaction channel
     local seen = rack_of(trace(0, reach, { pc.Pawn }))
     local owner = seen and placed_owner(seen)
     if owner then return owner end
     return rack_of(trace(2, reach, { pc.Pawn }))
+  end
+  if DCT.aim then
+    local ok, actor = pcall(DCT.aim, { through = true })
+    if ok then return valid(actor) and actor or nil end
   end
   local ignore = { pc.Pawn }
   for i = 1, 12 do
@@ -203,8 +232,15 @@ end
 
 -- 5 items at company level 1, one more for every level after that
 local function select_limit()
-  local ok, level = pcall(function() return DCT.game_state():GetProgression():GetLevel() end)
-  level = ok and tonumber(level) or 1
+  local level
+  if DCT.level then -- ModKit 0.8.0
+    local ok, l = pcall(DCT.level)
+    if ok then level = tonumber(l) end
+  end
+  if not level then
+    local ok, l = pcall(function() return DCT.game_state():GetProgression():GetLevel() end)
+    level = ok and tonumber(l) or 1
+  end
   return 5 + math.max(math.floor(level) - 1, 0)
 end
 
@@ -222,7 +258,9 @@ local function toggle(aimed)
     unhighlight(entry.saved)
     selected[id], count = nil, count - 1
   elseif count >= select_limit() then
-    DCT.log("selection limit reached (%d)", select_limit())
+    local limit = select_limit()
+    DCT.log("selection limit reached (%d)", limit)
+    toast(("Selection limit reached (%d items)"):format(limit), "warning")
     return
   else
     entry = { actor = actor, saved = {} }
@@ -652,6 +690,14 @@ local function refuse_placement()
   check.Reason = FText(NOT_HERE)
 end
 
+-- ModKit 0.8.0: the game itself asks the mods before it places anything, and shows the
+-- reason under the preview. The timer below stays as a fallback for older ModKit versions.
+if DCT.on_can_place then
+  DCT.on_can_place(function()
+    if blocked_now > 0 then return NOT_HERE end
+  end)
+end
+
 DCT.every(8, function()
   if blocked_now > 0 and not state_failed then pcall(refuse_placement) end
 end)
@@ -876,7 +922,7 @@ end
 start_part("codex_page", { limit = select_limit, keys = keys })
 
 start_part("sell", { entries = function() return selected end, count = function() return count end,
-  clear = clear, tell = tell, valid = valid })
+  clear = clear, tell = tell, valid = valid, toast = toast })
 
 -- A new world destroys every widget and actor: forget them all ----------------
 

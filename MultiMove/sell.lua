@@ -7,6 +7,7 @@
 --   3. on Confirm every selected item is sold the same way, a few per frame.
 -- Cancel (or Esc) sells nothing and keeps the selection.
 -- The panel is a DCT.ui.menu, so it looks like the game's own and takes care of the mouse.
+-- The result is also shown in the game's notification corner (ModKit 0.8.0).
 
 local M = {}
 
@@ -56,7 +57,7 @@ local function display_name(actor)
 end
 M.display_name = display_name
 
--- api: entries() -> the selection (item name -> { actor }), count(), clear(), tell(text), valid(object)
+-- api: entries() -> the selection (item name -> { actor }), count(), clear(), tell(text), toast(text, kind), valid(object)
 function M.start(api)
   local plan                -- what the open panel is about: { actors, groups, order, note }
   local selling = false     -- our own requests are running: let them through
@@ -94,7 +95,10 @@ function M.start(api)
         for _, actor in ipairs(actors) do
           if api.valid(actor) then left = left + 1 end
         end
-        api.tell(("Sold %d of %d items"):format(#actors - left, #actors))
+        local text = ("Sold %d of %d items"):format(#actors - left, #actors)
+        api.tell(text)
+        -- the game's own notification corner (ModKit 0.8.0)
+        if api.toast then api.toast(text, left == 0 and "success" or "warning") end
         DCT.log("sold %d of %d items", #actors - left, #actors)
       end)
       return true
@@ -118,8 +122,9 @@ function M.start(api)
     return header + footer + padding + line_count() * line
   end
 
-  -- The panel has Cancel for leaving, so the X button of the menu header is not needed. The
-  -- warning line under the title turns yellow.
+  -- The panel has Cancel for leaving, so the X button of the menu header is not needed
+  -- (close_button = false, ModKit 0.8.0). Where the ModKit is older the X is collapsed here.
+  -- The warning line under the title turns yellow.
   local function paint_frame(m)
     local style = DCT.ui.style()
     for _, c in ipairs(m.controls or {}) do
@@ -136,7 +141,7 @@ function M.start(api)
   end
 
   menu = DCT.ui.menu({
-    title = "Sell items", subtitle = SUBTITLE, width = 560,
+    title = "Sell items", subtitle = SUBTITLE, width = 560, close_button = false,
     build = function(m)
       if not plan then return end
       pcall(paint_frame, m)
