@@ -1,5 +1,5 @@
 -- MultiMove: select several items and move them all at once.
---   Q            select / unselect the item you look at
+--   Q            select / unselect the item you look at (changeable, see keys.lua)
 --   Shift + Q    the same for the first item behind a wall
 --   G            move one selected item as usual, the other selected items follow
 --   Right click  clear the selection
@@ -241,17 +241,32 @@ local function pick(through)
   toggle(aimed_actor(through))
 end
 
-local shift_at = -1
-DCT.key("Q", { "SHIFT" }, function()
-  shift_at = os.clock()
-  pick(true)
-end)
--- wait a moment so Shift + Q is never also handled as Q
-DCT.key("Q", function()
-  DCT.after(40, function()
-    if os.clock() - shift_at > 0.2 then pick(false) end
+-- The select key (Q unless the player chose another one) lives in keys.lua
+local keys = { label = function() return "Q" end, on_change = function() end,
+  is_capturing = function() return false end, current = function() return "Q" end,
+  is_candidate = function() return false end, capture = function() end,
+  cancel_capture = function() end, reset = function() end, set_key = function() return false end }
+do
+  local ok, loaded = pcall(require, "keys")
+  if ok and loaded then keys = loaded
+  else DCT.warn("keys.lua not loaded: %s", tostring(loaded)) end
+end
+
+if keys.start then
+  keys.start({ on_select = pick })
+else
+  -- keys.lua did not start: Q still selects
+  local shift_at = -1
+  DCT.key("Q", { "SHIFT" }, function()
+    shift_at = os.clock()
+    pick(true)
   end)
-end)
+  DCT.key("Q", function()
+    DCT.after(40, function()
+      if os.clock() - shift_at > 0.2 then pick(false) end
+    end)
+  end)
+end
 
 DCT.key("RIGHT_MOUSE_BUTTON", clear)
 
@@ -766,7 +781,7 @@ DCT.hook("/Script/BaquBuild.BaquBuilderComponent:ServerRequestMove",
 
 -- Hint beside the crosshair --------------------------------------------------
 
-local hint, hint_text, hint_shown
+local hint, hint_text, hint_shown, hint_cap, hint_cap_shown
 local hint_names = 0
 
 local function new_widget(class, outer)
@@ -788,7 +803,8 @@ local function build_hint(pc)
   local row = new_widget("HorizontalBox", tree)
   panel:SetContent(row)
   local cap = DCT.ui.box(tree, dark, line, 5, 1.5, { Left = 8, Top = 2, Right = 8, Bottom = 2 })
-  cap:SetContent(DCT.ui.text(tree, "Q", 15, white, "SemiBold"))
+  hint_cap = DCT.ui.text(tree, keys.label(), 15, white, "SemiBold")
+  cap:SetContent(hint_cap)
   row:AddChildToHorizontalBox(cap):SetVerticalAlignment(2)
   hint_text = DCT.ui.text(tree, "Multi select", 15, white, "Regular")
   local slot = row:AddChildToHorizontalBox(hint_text)
@@ -829,6 +845,10 @@ local function update_hint()
     return
   end
   if not valid(hint) then build_hint(pc) end
+  if valid(hint_cap) and hint_cap_shown ~= keys.label() then
+    hint_cap_shown = keys.label()
+    hint_cap:SetText(FText(hint_cap_shown))
+  end
   if label ~= hint_shown then
     hint_text:SetText(FText(label))
     hint:SetVisibility(3)
@@ -853,7 +873,7 @@ local function start_part(name, api)
   if not ok then DCT.warn("%s not started: %s", name, tostring(err)) end
 end
 
-start_part("codex_page", { limit = select_limit })
+start_part("codex_page", { limit = select_limit, keys = keys })
 
 start_part("sell", { entries = function() return selected end, count = function() return count end,
   clear = clear, tell = tell, valid = valid })
@@ -863,8 +883,9 @@ start_part("sell", { entries = function() return selected end, count = function(
 DCT.on("map_loaded", function()
   selected, count, moving, blocked_now, notice = {}, 0, false, 0, nil
   moved, holding, hold_context, last_pose, check_due = {}, nil, nil, nil, false
-  hint, hint_shown = nil, nil
+  hint, hint_shown, hint_cap, hint_cap_shown = nil, nil, nil, nil
   tint_material, tint_tried, red_mid, red_error, managers = nil, -10, nil, nil, {}
 end)
 
-DCT.log("ready: Q select, Shift + Q behind walls, G moves the group, right click clears")
+DCT.log("ready: %s select, Shift + %s behind walls, G moves the group, right click clears",
+  keys.label(), keys.label())
