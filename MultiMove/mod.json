@@ -1,7 +1,7 @@
 {
   "id": "MultiMove",
   "name": "Multi Move",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "author": "Oxren",
   "description": "Select several items, move or sell them all at once.",
   "min_modkit": "0.6.1",

@@ -4,7 +4,7 @@ Select several items in **DataCenter Tycoon** and move them all at once. Built o
 
 > Unofficial community project. Not affiliated with or endorsed by the developer of DataCenter Tycoon.
 
-**[Download v1.0.5](../../releases/tag/MultiMove-v1.0.5)**
+**[Download v1.0.5](../../releases/tag/MultiMove-v1.0.6)**
 
 ## Features
 
@@ -37,7 +37,7 @@ Select several items in **DataCenter Tycoon** and move them all at once. Built o
 ## Install
 
 1. Install [DCT ModKit](https://github.com/MajinBarx/DCTModKit#installation) 0.6.1 or newer (includes UE4SS setup).
-2. Download `MultiMove-v1.0.5.zip` from the release.
+2. Download `MultiMove-v1.0.6.zip` from the release.
 3. Extract it into `DataCenter Tycoon\DCTMods\`, so that `DCTMods\MultiMove\mod.json` exists.
 4. Restart the game.
 

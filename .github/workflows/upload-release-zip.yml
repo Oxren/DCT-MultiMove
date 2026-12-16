@@ -54,7 +54,7 @@ jobs:
             gh release upload "$RELEASE_TAG" "$ARCHIVE" --clobber
           else
             title="${RELEASE_TITLE:-Multi Move v${VERSION}}"
-            gh release create "$RELEASE_TAG" "$ARCHIVE" --title "$title" --notes "${RELEASE_NOTES:-MultiMove v${VERSION}}"
+            gh release create "$RELEASE_TAG" "$ARCHIVE" --target "$GITHUB_SHA" --title "$title" --notes "${RELEASE_NOTES:-MultiMove v${VERSION}}"
           fi
 
       - name: Remove the ZIP
