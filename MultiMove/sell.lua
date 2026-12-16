@@ -15,6 +15,12 @@ local SUBTITLE = "This cannot be undone"
 
 local function ink(color) return { SpecifiedColor = color, ColorUseRule = 0 } end
 
+local function valid(o)
+  if o == nil then return false end
+  local ok, r = pcall(function() return o:IsValid() end)
+  return ok and r == true
+end
+
 -- The first text widget in the tree (from `widget` down) that shows `value`, used to recolour a
 -- line the menu built itself (the subtitle sits in the header, out of reach of build(m)).
 local function find_text(widget, value)
@@ -112,25 +118,16 @@ function M.start(api)
     return header + footer + padding + line_count() * line
   end
 
-  -- The X button of the panel gets the red Danger look of the Confirm button, and the warning line
-  -- under the title turns yellow.
+  -- The panel has Cancel for leaving, so the X button of the menu header is not needed. The
+  -- warning line under the title turns yellow.
   local function paint_frame(m)
     local style = DCT.ui.style()
-    local danger = style.buttons and style.buttons[5]       -- Danger in the game's style
-    local red = {
-      fill = danger and danger.fill or style.Danger,
-      hover = danger and danger.hover or style.Danger,
-      outline = danger and danger.outline or style.Danger,
-      text = danger and danger.text or style.Text,
-    }
     for _, c in ipairs(m.controls or {}) do
       local label
       pcall(function() label = c.text:GetText():ToString() end)
       if label == "X" then
-        c.fill, c.hover, c.state = red.fill, red.hover, nil
-        pcall(function() c.box:SetBrushColor(red.fill) end)
-        pcall(function() c.box.Background.OutlineSettings.Color.SpecifiedColor = red.outline end)
-        pcall(function() c.text:SetColorAndOpacity(ink(red.text)) end)
+        pcall(function() if valid(c.box) then c.box:SetVisibility(2) end end) -- collapsed: takes no space
+        c.fn = nil                                                             -- and does nothing if clicked
         break
       end
     end
