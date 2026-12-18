@@ -1,7 +1,7 @@
 {
   "id": "MultiMove",
   "name": "Multi Move",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "author": "Oxren",
   "description": "Select several items, move or sell them all at once.",
   "descriptions": {

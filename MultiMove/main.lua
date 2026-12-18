@@ -539,10 +539,9 @@ local check_due, checked_at = false, 0
 local function restore_preview()
   for _, m in pairs(moved) do
     if valid(m.actor) then
-      pcall(function()
-        m.actor:K2_SetActorLocationAndRotation(m.loc, m.rot, false, {}, true)
-        m.actor:SetActorEnableCollision(m.collision)
-      end)
+      -- separate calls: the item may be half torn down after a refused move
+      pcall(function() m.actor:K2_SetActorLocationAndRotation(m.loc, m.rot, false, {}, true) end)
+      pcall(function() m.actor:SetActorEnableCollision(m.collision) end)
     end
   end
   moved = {}
@@ -781,6 +780,11 @@ local function settle(actor, id, lead, old, new, mode)
   if not valid(actor) or not at(actor, new.x, new.y) then
     DCT.log("the game rejected the move; the group stays where it is")
     moving = false
+    -- the move session is over: put the previewed items back at once (a tick later
+    -- they could be half torn down already) and drop the stale hold
+    restore_preview()
+    hold_context, last_pose, check_due, holding = nil, nil, false, nil
+    pcall(unpaint_all)
     return
   end
   remember(lead)
