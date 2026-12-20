@@ -89,7 +89,7 @@ jobs:
           if not new:
               new = "- " + (pr_title.strip() or "MultiMove v" + version)
 
-          earlier = """- Needs DCT ModKit 0.8.0 or newer (1.2.0).
+          earlier = """- Needs DCT ModKit 0.8.7 or newer (1.3.0).
           - Selection limit: a short message in the game's notification corner when you reach it (1.2.0).
           - Selling: the result ("Sold 4 of 4 items") is now also shown in the game's notification corner (1.2.0).
           - "Does not fit" now uses the ModKit's own building veto, so the game itself shows the reason under the preview (1.2.0).
