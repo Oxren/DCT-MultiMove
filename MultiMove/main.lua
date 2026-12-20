@@ -715,12 +715,43 @@ local function at(actor, x, y)
   return math.abs(l.X - x) < 1 and math.abs(l.Y - y) < 1
 end
 
-local function request_move(actor, x, y, z, yaw, mode)
+-- close enough to the spot the group asked for: the game's own grid may shift an item by up to
+-- half a cell (50 cm in the game)
+local function near(actor, x, y)
+  local ok, l = pcall(function() return actor:K2_GetActorLocation() end)
+  if not ok or not l then return false end
+  local dx, dy = l.X - x, l.Y - y
+  return dx * dx + dy * dy <= 60 * 60
+end
+
+-- The plain request of the game. Used for the item in your hand (a held item is no longer
+-- registered as placed, so DCT.move would not take it) and when the mode is neither grid nor free.
+local function raw_move(actor, x, y, z, yaw, mode)
   local half = math.rad(yaw) / 2
   DCT.player().Builder:ServerRequestMove(actor, {
     Rotation = { X = 0, Y = 0, Z = math.sin(half), W = math.cos(half) },
     Translation = { X = x, Y = y, Z = z },
     Scale3D = { X = 1, Y = 1, Z = 1 } }, mode, nil)
+end
+
+-- Moves one follower through the game. DCT.move (ModKit 0.8.7) asks the game's own grid for the
+-- place, reaches beyond the normal build distance and says why the game refused.
+-- The held item was moved in grid mode (1) or free (0); anything else goes as the plain request.
+-- Returns true when the item stands at its new place, else false and the reason.
+local function request_move(actor, x, y, z, yaw, mode)
+  local why
+  local m = tonumber(mode)
+  if m == 0 or m == 1 then
+    local called, ok, reason = pcall(DCT.move, actor, { x = x, y = y, z = z, yaw = yaw },
+      { grid = m == 1 })
+    if not called then return false, tostring(ok) end
+    if ok ~= true then why = reason end
+  else
+    raw_move(actor, x, y, z, yaw, mode)
+  end
+  -- the game's grid may shift an item a little, or move it even though it said no
+  if valid(actor) and near(actor, x, y) then return true end
+  return false, why or "the game did not take it"
 end
 
 -- every follower with the place it moves to, the ones in front first so they are out of the way
@@ -729,7 +760,7 @@ local function follower_jobs(lead_id, old, new)
   for id, e in pairs(selected) do
     if id ~= lead_id and valid(e.actor) then
       local x, y, z, yaw = follower_pose(e, old, new)
-      jobs[#jobs + 1] = { e = e, x = x, y = y, z = z, yaw = yaw }
+      jobs[#jobs + 1] = { id = id, e = e, x = x, y = y, z = z, yaw = yaw }
     end
   end
   local mx, my = new.x - old.x, new.y - old.y
@@ -737,8 +768,11 @@ local function follower_jobs(lead_id, old, new)
   return jobs
 end
 
-local function group_done(done, blocked)
-  DCT.log("group move done: %d followed, %d blocked", done, blocked)
+local function group_done(done, failed)
+  DCT.log("group move done: %d followed, %d blocked", done, #failed)
+  for _, job in ipairs(failed) do
+    DCT.log("not moved: %s (%s)", tostring(job.id), tostring(job.why or "the game did not take it"))
+  end
   moving = false
   clear()
 end
@@ -753,11 +787,12 @@ local function place_followers(jobs, mode)
         local job = jobs[index]
         index = index + 1
         if valid(job.e.actor) then
-          request_move(job.e.actor, job.x, job.y, job.z, job.yaw, mode)
-          if at(job.e.actor, job.x, job.y) then
+          local moved, why = request_move(job.e.actor, job.x, job.y, job.z, job.yaw, mode)
+          if moved then
             remember(job.e)
             done, progress = done + 1, true
           else
+            job.why = why
             failed[#failed + 1] = job
           end
         end
@@ -770,7 +805,7 @@ local function place_followers(jobs, mode)
       return false
     end
     if not ok then DCT.log("group move error: %s", tostring(err)) end
-    group_done(done, #failed)
+    group_done(done, failed)
     return true
   end)
 end
@@ -794,7 +829,7 @@ local function settle(actor, id, lead, old, new, mode)
   for _, line in ipairs(list) do DCT.log("blocked: %s", line) end
   -- (normally G is already refused, see "Stopping a placement"; this is the way back if it was not)
   -- the held item goes back, then it is in your hand again, with the red items still showing
-  request_move(actor, old.x, old.y, old.z, old.yaw, mode)
+  raw_move(actor, old.x, old.y, old.z, old.yaw, mode)
   remember(lead)
   tell(NOT_HERE)
   moving = false
