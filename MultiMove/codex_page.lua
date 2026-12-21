@@ -31,7 +31,7 @@ local TEXTS = {
     { key = "G", text = "Press G on one of the selected items to pick it up. All the other selected items come with it." },
     { key = "R  T", text = "Aim and rotate as usual. The whole group moves and turns together." },
     { key = "G", text = "Put it down. The group lands together and the selection clears." },
-    { key = "Hold X", text = "On a selected item: one panel asks if you want to sell the whole selection. Confirm sells everything, Cancel keeps everything." },
+    { key = "Hold X", text = "On a selected item: one panel asks if you want to sell the whole selection. Confirm sells everything, Cancel keeps everything. A rack is sold together with the hardware inside it." },
     { key = "Red", text = "Items in red do not fit. G does nothing until everything fits, so nothing is ever lost." },
     { key = "Right click", text = "Clears the selection." },
   },

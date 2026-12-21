@@ -4,7 +4,9 @@
 -- When that item is part of a selection of two or more, the request is caught here:
 --   1. the request is cancelled if the game allows it (its target is replaced by nothing),
 --   2. a panel asks "Do you want to sell 4 x Cable shelf?",
---   3. on Confirm every selected item is sold the same way, a few per frame.
+--   3. on Confirm every selected item is sold through DCT.remove (ModKit 0.8.7): racks go with
+--      their hardware (contents = true), everything else like the player would sell it, and the
+--      game's own reason is kept when it refuses one.
 -- Cancel (or Esc) sells nothing and keeps the selection.
 -- The panel is a DCT.ui.menu, so it looks like the game's own and takes care of the mouse.
 -- The result is also shown in the game's notification corner (ModKit 0.8.0).
@@ -53,7 +55,8 @@ end
 local function display_name(actor)
   local ok, name = pcall(function() return actor.Definition.DisplayName:ToString() end)
   if ok and type(name) == "string" and name ~= "" then return name end
-  return humanize(actor:GetClass():GetFName():ToString())
+  local okc, cls = pcall(function() return actor:GetClass():GetFName():ToString() end)
+  return okc and type(cls) == "string" and humanize(cls) or "item"
 end
 M.display_name = display_name
 
@@ -70,18 +73,34 @@ function M.start(api)
     return ("Do you want to sell %d items?"):format(#plan.actors)
   end
 
+  -- Sells one item through the game (DCT.remove, ModKit 0.8.7): a rack goes with the hardware in
+  -- it (contents = true), the reach limit is lifted and a refusal keeps the game's own reason.
+  -- Returns true when the game took it, else false and why.
+  local function request_remove(actor)
+    local called, ok, why = pcall(DCT.remove, actor, { contents = true })
+    if not called then return false, tostring(ok) end
+    if ok == true then return true end
+    -- a refused remove may still have taken it (the game answers a moment later)
+    if not api.valid(actor) then return true end
+    return false, why or "the game did not take it"
+  end
+
   -- about 8 ms of work per frame, so that a big group does not freeze the game
   local function sell_all(actors)
     selling = true
-    local index = 1
+    local index, refused = 1, {}
     DCT.every(16, function()
       local started = os.clock()
       local ok, err = pcall(function()
-        local builder = DCT.player().Builder
         while actors[index] do
           local actor = actors[index]
           index = index + 1
-          if api.valid(actor) then builder:ServerRequestRemove(actor) end
+          if api.valid(actor) then
+            local taken, why = request_remove(actor)
+            if not taken then
+              refused[#refused + 1] = { name = display_name(actor), why = why }
+            end
+          end
           if os.clock() - started > 0.008 then return end
         end
       end)
@@ -94,6 +113,9 @@ function M.start(api)
         local left = 0
         for _, actor in ipairs(actors) do
           if api.valid(actor) then left = left + 1 end
+        end
+        for _, r in ipairs(refused) do
+          DCT.log("not sold: %s (%s)", tostring(r.name), tostring(r.why))
         end
         local text = ("Sold %d of %d items"):format(#actors - left, #actors)
         api.tell(text)
@@ -163,11 +185,17 @@ function M.start(api)
     end,
   })
 
+  local function is_rack(actor)
+    local ok, yes = pcall(function() return actor:IsA("/Script/AITycoon.DCTServerRack") end)
+    return ok and yes == true
+  end
+
   local function ask(lead_gone)
-    local actors, groups, order = {}, {}, {}
+    local actors, groups, order, racks = {}, {}, {}, false
     for _, entry in pairs(api.entries()) do
       if api.valid(entry.actor) then
         actors[#actors + 1] = entry.actor
+        if is_rack(entry.actor) then racks = true end
         local name = display_name(entry.actor)
         if not groups[name] then groups[name] = 0; order[#order + 1] = name end
         groups[name] = groups[name] + 1
@@ -175,8 +203,12 @@ function M.start(api)
     end
     table.sort(order)
     if #actors == 0 then plan = nil return end
-    plan = { actors = actors, groups = groups, order = order,
-      note = lead_gone and "The item you held was already sold by the game." or nil }
+    local note = lead_gone and "The item you held was already sold by the game." or nil
+    if racks then
+      local extra = "Racks are sold with the hardware inside them."
+      note = note and (note .. " " .. extra) or extra
+    end
+    plan = { actors = actors, groups = groups, order = order, note = note }
     menu.opts.height = menu_height()
     if not menu:open() then
       plan = nil
