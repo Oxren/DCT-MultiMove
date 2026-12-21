@@ -1,6 +1,9 @@
 -- Selling the selected items with one confirmation.
 --
 -- The game sells one item when the player holds X on it (a request to the server: ServerRequestRemove).
+-- Hardware inside a rack counts as the rack, so holding X on a part in a selected rack is caught too.
+-- A rack that still holds hardware is sold by the game itself with its contents (ServerSellRackWithContents);
+-- that request is caught as well.
 -- When that item is part of a selection of two or more, the request is caught here:
 --   1. the request is cancelled if the game allows it (its target is replaced by nothing),
 --   2. a panel asks "Do you want to sell 4 x Cable shelf?",
@@ -14,6 +17,8 @@
 local M = {}
 
 local REMOVE = "/Script/BaquBuild.BaquBuilderComponent:ServerRequestRemove"
+-- the game's own "Sell rack with its contents" (hold X on a full rack, after its confirmation)
+local SELL_RACK = "/Script/AITycoon.DCTPlayerController:ServerSellRackWithContents"
 local SUBTITLE = "This cannot be undone"
 
 local function ink(color) return { SpecifiedColor = color, ColorUseRule = 0 } end
@@ -216,20 +221,58 @@ function M.start(api)
     end
   end
 
-  DCT.hook(REMOVE, function(_, target)
-    if selling or plan then return end
-    local actor = target:get()
-    if not api.valid(actor) or not api.entries()[actor:GetFullName()] or api.count() < 2 then return end
+  -- The item a sell request is about: hardware inside a rack counts as the rack (DCT.placed_owner,
+  -- ModKit 0.8.0). Holding X on a part inside a selected rack must take over the whole selection,
+  -- not sell that one part.
+  local function owner_of(actor)
+    if DCT.placed_owner then
+      local ok, owner = pcall(DCT.placed_owner, actor)
+      if ok and api.valid(owner) then return owner end
+    end
+    local ok, rack = pcall(function()
+      if actor:IsA("/Script/AITycoon.DCTHardwareModule") then return actor:GetRack() end
+    end)
+    if ok and api.valid(rack) then return rack end
+    return actor
+  end
+
+  -- a request for a selected item of a selection of two or more: show the panel instead
+  -- `pawn`: the request is redirected to it, which the game refuses; where nil works it is used
+  local function take_over(target, owner, pawn)
     plan = { actors = {}, order = {}, groups = {} } -- blocks a second panel until this one is asked
-    pcall(function() target:set(nil) end)           -- stop the game from selling just this one
+    local stopped = false
+    if pawn then stopped = pcall(function() target:set(pawn) end) end
+    if not stopped then pcall(function() target:set(nil) end) end -- stop the game from selling just this one
     DCT.after(100, function()
-      local ok, err = pcall(ask, not api.valid(actor))
+      local ok, err = pcall(ask, not api.valid(owner))
       if not ok then
         plan = nil
         DCT.log("sell panel error: %s", tostring(err))
       end
     end)
+  end
+
+  DCT.hook(REMOVE, function(_, target)
+    if selling or plan then return end
+    local actor = target:get()
+    if not api.valid(actor) then return end
+    local owner = owner_of(actor)
+    if not api.entries()[owner:GetFullName()] or api.count() < 2 then return end
+    take_over(target, owner)
   end)
+
+  -- the game's own "Sell rack with its contents" (hold X on a rack that has hardware inside)
+  local hooked, hook_err = pcall(DCT.hook, SELL_RACK, function(_, target)
+    if selling or plan then return end
+    local actor = target and target:get() or nil
+    if not api.valid(actor) then return end
+    local owner = owner_of(actor)
+    if not api.entries()[owner:GetFullName()] or api.count() < 2 then return end
+    local pawn = nil
+    pcall(function() pawn = DCT.player().Pawn end)
+    take_over(target, owner, pawn)
+  end)
+  if not hooked then DCT.warn("rack sell hook not set: %s", tostring(hook_err)) end
 
   -- Esc or the X button close the panel without a callback: forget the plan then
   DCT.every(200, function()
